@@ -9,59 +9,76 @@ on:
 permissions:
   contents: write
 
+env:
+  BINS: sl-server overseer
+
 jobs:
-  build:
-    name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            ext: .exe
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            ext: ""
+  windows:
+    name: Build x86_64-pc-windows-msvc
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --locked -p sl-server -p sl-overseer --target ${{ matrix.target }}
+        run: cargo build --release --locked -p sl-server -p sl-overseer
 
       - name: Package
         shell: bash
         run: |
-          name="sl-server-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="sl-server-${GITHUB_REF_NAME}-x86_64-pc-windows-msvc"
           mkdir "$name"
-          for bin in sl-server overseer; do
-            cp "target/${{ matrix.target }}/release/$bin${{ matrix.ext }}" "$name/"
-          done
+          for bin in $BINS; do cp "target/release/$bin.exe" "$name/"; done
           cp README.md LICENSE "$name/"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "$name.zip" "$name" > /dev/null
-          else
-            tar czf "$name.tar.gz" "$name"
-          fi
+          7z a "$name.zip" "$name" > /dev/null
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
-          path: |
-            sl-server-*.zip
-            sl-server-*.tar.gz
+          name: x86_64-pc-windows-msvc
+          path: sl-server-*.zip
+
+  linux:
+    name: Build x86_64-unknown-linux-gnu
+    runs-on: ubuntu-latest
+    # Built on Debian bookworm (glibc 2.36) so the binary runs on older distros and on the
+    # common Docker images (Pterodactyl yolks, Debian, Ubuntu 22.04+). Building on the runner's
+    # own Ubuntu would require its much newer glibc.
+    container: rust:1-bookworm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang (physx-sys builds PhysX with clang++)
+        run: apt-get update && apt-get install -y --no-install-recommends clang
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked -p sl-server -p sl-overseer
+
+      - name: Check the required glibc
+        run: |
+          objdump -T target/release/sl-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1
+
+      - name: Package
+        shell: bash
+        run: |
+          name="sl-server-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
+          mkdir "$name"
+          for bin in $BINS; do cp "target/release/$bin" "$name/"; done
+          cp README.md LICENSE "$name/"
+          tar czf "$name.tar.gz" "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x86_64-unknown-linux-gnu
+          path: sl-server-*.tar.gz
 
   release:
     name: Publish release
-    needs: build
+    needs: [windows, linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
