@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>rust-sl</title>
+  <defs>
+    <radialGradient id="core" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#20242B"/>
+      <stop offset="1" stop-color="#101216"/>
+    </radialGradient>
+  </defs>
+  <!-- engrenagem (Rust) -->
+  <circle cx="64" cy="64" r="54" fill="none" stroke="#E8622C" stroke-width="10" stroke-dasharray="7.07 7.07" transform="rotate(-3.75 64 64)"/>
+  <circle cx="64" cy="64" r="48" fill="url(#core)" stroke="#E8622C" stroke-width="5"/>
+  <!-- célula de contenção -->
+  <polygon points="64,34 89.98,49 89.98,79 64,94 38.02,79 38.02,49" fill="none" stroke="#F3F1EC" stroke-width="4" stroke-linejoin="round"/>
+  <g stroke="#F3F1EC" stroke-width="4.5" stroke-linecap="round">
+    <line x1="64" y1="34" x2="64" y2="50"/>
+    <line x1="89.98" y1="79" x2="76.12" y2="71"/>
+    <line x1="38.02" y1="79" x2="51.88" y2="71"/>
+  </g>
+  <circle cx="64" cy="64" r="6" fill="#E8622C"/>
+</svg>

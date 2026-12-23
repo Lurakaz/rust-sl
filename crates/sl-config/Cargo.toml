@@ -1,0 +1,9 @@
+[package]
+name = "sl-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SCP:SL dedicated server configuration and startup settings"
+
+[dependencies]
+tracing.workspace = true

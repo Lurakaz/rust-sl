@@ -1,0 +1,1331 @@
+//! FpcFromClientMessage, server motor and per-observer FpcPositionMessage deltas.
+use crate::{
+    roles::{PlayerRoleManager, RoleTypeId as Role, SpawnPoint, MANAGER},
+    stats::StatId,
+    state::{PlayerId, ReferenceHub},
+    World,
+};
+use sl_core::{Server, RELIABLE};
+use sl_mirror::{message_id, NetworkReader, NetworkWriter, Result, WireWrite};
+use std::collections::{HashMap, HashSet};
+
+const LOOK: u8 = 32;
+const POSITION: u8 = 64;
+const CUSTOM: u8 = 128;
+pub(crate) const POSITIONS: &str = "PlayerRoles.FirstPersonControl.NetworkMessages.FpcPositionMessage";
+pub(crate) const OVERRIDE: &str =
+    "PlayerRoles.FirstPersonControl.NetworkMessages.FpcPositionOverrideMessage";
+
+pub(crate) struct Input {
+    state: u8,
+    jump: bool,
+    position: Option<(u8, [f32; 3])>,
+    look: Option<[u16; 2]>,
+}
+impl Input {
+    pub fn read(r: &mut NetworkReader<'_>) -> Result<Self> {
+        let flags = r.read_u8()?;
+        let position = if flags & POSITION != 0 {
+            let id = r.read_u8()?;
+            if id == 0 {
+                tracing::debug!(target: "fpc", reason = "null_waypoint", "position rejected");
+                None
+            } else {
+                Some((
+                    id,
+                    [r.read_i16()?, r.read_i16()?, r.read_i16()?].map(|v| f32::from(v) / 256.),
+                ))
+            }
+        } else {
+            None
+        };
+        let look = if flags & LOOK != 0 {
+            Some([r.read_u16()?, r.read_u16()?])
+        } else {
+            None
+        };
+        Ok(Self {
+            state: flags & 31,
+            jump: flags & CUSTOM != 0,
+            position,
+            look,
+        })
+    }
+}
+
+mod motor;
+mod animator;
+pub(crate) mod bodies;
+mod grapple;
+pub(crate) mod hitboxes;
+mod controllers;
+mod chaos_car;
+mod thirdperson;
+pub(crate) use thirdperson::EMOTION;
+mod combat;
+pub(crate) use combat::Melee;
+pub(crate) mod ballistics;
+mod scp049;
+mod scp096;
+mod scp106;
+mod scp106_attack;
+mod scp1507;
+mod scp173;
+mod scp939;
+pub(crate) mod scp953;
+pub(crate) mod ripples;
+mod scp3114;
+mod cooldowns;
+mod dummy;
+pub(crate) use scp3114::colored_name;
+mod providers;
+mod subcontrollers;
+#[cfg(test)]
+mod replay;
+pub use providers::MovementEffect;
+pub(crate) use scp173::SOUND_HIT as SCP173_SOUND_HIT;
+pub(crate) use scp939::{write_hub, Cloud};
+pub(crate) mod visibility;
+use motor::Motor;
+pub use visibility::VisibilityLinks;
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scp096State {
+    #[default]
+    Calm,
+    Distressed,
+    Calming,
+    Enraged,
+    Charging,
+    PryingGate,
+    /// Docile rage with Scp096AbilityState.TryingNotToCry.
+    TryingNotToCry,
+}
+/// Aggregate of active IMovementSpeedModifier and IStaminaModifier providers.
+#[derive(Clone, Copy)]
+pub struct MovementModifiers {
+    pub speed: f32,
+    pub jump: f32,
+    pub limit: f32,
+    pub sprint: f32,
+    pub usage: f32,
+    pub regen: f32,
+    pub sprint_disabled: bool,
+    pub scp096: Scp096State,
+    pub stalking: bool,
+    pub ghostly: bool,
+    pub invisible: bool,
+    pub scp1344: bool,
+    pub sinkhole_hidden: bool,
+    pub focus: f32,
+    /// Metal and WhiteCandy.
+    pub metal: bool,
+    pub ghost_candy: bool,
+}
+impl Default for MovementModifiers {
+    fn default() -> Self {
+        Self {
+            speed: 1.,
+            jump: 1.,
+            limit: f32::MAX,
+            sprint: 1.,
+            usage: 1.,
+            regen: 1.,
+            sprint_disabled: false,
+            scp096: Scp096State::Calm,
+            stalking: false,
+            ghostly: false,
+            invisible: false,
+            scp1344: false,
+            sinkhole_hidden: false,
+            focus: 0.,
+            metal: false,
+            ghost_candy: false,
+        }
+    }
+}
+impl MovementModifiers {
+    fn inventory(mut self, inv: &crate::state::Inventory) -> Self {
+        // The four SyncVars are zero until Start initializes the inventory.
+        if inv.limit != 0. || inv.movement != 0. || inv.sprint != 0. || inv.stamina != 0. {
+            self.speed *= inv.movement;
+            self.sprint *= inv.sprint;
+            self.limit = self.limit.min(inv.limit);
+            self.usage *= inv.stamina;
+        }
+        self
+    }
+}
+fn scp(role: Role) -> bool {
+    use Role::*;
+    matches!(
+        role,
+        Scp173
+            | Scp106
+            | Scp049
+            | Scp0492
+            | Scp079
+            | Scp096
+            | Scp939
+            | Scp3114
+            | Scp953
+            | ZombieFlamingo
+    )
+}
+
+#[derive(Default, Clone, Copy)]
+struct Sample {
+    waypoint: u8,
+    relative: [i16; 3],
+    look: [u16; 2],
+}
+impl Sample {
+    fn write(self, w: &mut NetworkWriter, prev: Self, state: u8, grounded: bool) {
+        let changed = self.waypoint != prev.waypoint || self.relative != prev.relative;
+        let rotated = self.look != prev.look;
+        let flags = state
+            | if changed { POSITION } else { 0 }
+            | if rotated { LOOK } else { 0 }
+            | if grounded { CUSTOM } else { 0 };
+        w.write_u8(flags);
+        if changed {
+            w.write_u8(self.waypoint);
+            if self.waypoint != 0 {
+                for axis in self.relative {
+                    w.write_i16(axis);
+                }
+            }
+        }
+        if rotated {
+            for axis in self.look {
+                w.write_u16(axis);
+            }
+        }
+    }
+}
+#[derive(Default)]
+struct Observer {
+    sent: HashMap<u32, Sample>,
+    roles: HashMap<u32, Role>,
+    links: HashMap<u32, VisibilityLinks>,
+    seen: HashMap<u32, f32>,
+}
+
+/// Receiver, target, controller result. Changes only the position stream.
+pub type VisibilityEvent = fn(u32, u32, bool) -> bool;
+/// Target, receiver, resolved role and optional bytes before public spawn data.
+pub type RoleOverride = fn(u32, u32, Role, &mut NetworkWriter) -> Role;
+
+#[derive(Default)]
+pub(crate) struct Distributor {
+    appearance: thirdperson::Appearance,
+    controllers: HashMap<u32, controllers::Synced>,
+    skeletons: HashMap<u32, scp3114::Skeleton>,
+    doctors: HashMap<u32, scp049::Doctor>,
+    statues: HashMap<u32, scp173::Statue>,
+    dogs: HashMap<u32, scp939::Dog>,
+    bodies: HashMap<u32, bodies::Body>,
+    /// One-shot animations since the last tick.
+    cues: std::sync::Mutex<Vec<bodies::Cue>>,
+    strides: HashMap<u32, ripples::Stride>,
+    door_ripples: Vec<([f32; 3], f32, u32)>,
+    skin_indicators: HashMap<u32, scp3114::Indicators>,
+    skin_history: scp3114::History,
+    flamingos: HashMap<u32, scp1507::Flamingo>,
+    foxes: HashMap<u32, scp953::Fox>,
+    subcontrollers: HashMap<u32, subcontrollers::Subcontrollers>,
+    den: scp953::Den,
+    resurrections: HashMap<u32, u32>,
+    dead_zombies: HashSet<u32>,
+    pub(crate) permitted: HashSet<u32>,
+    motors: HashMap<u32, Motor>,
+    observers: HashMap<u32, Observer>,
+    elapsed: f32,
+    ids: Vec<u32>,
+    pub(crate) watchers: Vec<sl_core::ConnId>,
+    pub(crate) stat: NetworkWriter,
+    pub(crate) stamina: sl_mirror::batching::MessageGroup,
+    visibility_event: Option<VisibilityEvent>,
+    role_override: Option<RoleOverride>,
+    spoofed: NetworkWriter,
+    body: NetworkWriter,
+    packet: NetworkWriter,
+    role_writer: NetworkWriter,
+    last_human: bool,
+}
+impl Distributor {
+    pub(crate) fn active(&self, id: u32) -> bool {
+        self.motors.contains_key(&id)
+    }
+    pub fn remove(&mut self, id: u32) {
+        self.appearance.remove(id);
+        self.controllers.remove(&id);
+        self.doctors.remove(&id);
+        self.statues.remove(&id);
+        self.dogs.remove(&id);
+        self.bodies.remove(&id);
+        self.strides.remove(&id);
+        self.skeletons.remove(&id);
+        self.skin_indicators.remove(&id);
+        self.flamingos.remove(&id);
+        self.foxes.remove(&id);
+        self.subcontrollers.remove(&id);
+        self.den.forget(id);
+        self.skin_history.forget(id);
+        self.resurrections.remove(&id);
+        self.dead_zombies.remove(&id);
+        self.permitted.remove(&id);
+        self.motors.remove(&id);
+        for motor in self.motors.values_mut() {
+            motor.rage.remove_target(id);
+        }
+        self.observers.remove(&id);
+        for receiver in self.observers.values_mut() {
+            receiver.sent.remove(&id);
+            receiver.roles.remove(&id);
+            receiver.links.remove(&id);
+            receiver.seen.remove(&id);
+        }
+    }
+}
+fn rotation(yaw: f32) -> [f32; 4] {
+    let (s, c) = (yaw.to_radians() * 0.5).sin_cos();
+    [0., s, 0., c]
+}
+
+impl World {
+    pub fn movement_modifiers(&mut self, id: u32) -> Option<&mut MovementModifiers> {
+        self.movement.motors.get_mut(&id).map(|m| &mut m.effects)
+    }
+    pub fn set_movement_locked(&mut self, id: u32, locked: bool) {
+        if let Some(m) = self.movement.motors.get_mut(&id) {
+            m.locked = locked;
+        }
+    }
+    pub(crate) fn motor_velocity(&self, id: u32) -> [f32; 3] {
+        self.movement.motors.get(&id).map_or([0.; 3], |m| m.velocity)
+    }
+    #[cfg(test)]
+    pub(crate) fn set_motor_velocity(&mut self, id: u32, velocity: [f32; 3]) {
+        self.movement.motors.get_mut(&id).unwrap().velocity = velocity;
+    }
+    /// FpcMotor.CurrentMovementState (PlayerMovementState).
+    pub(crate) fn motor_state(&self, id: u32) -> Option<u8> {
+        self.movement.motors.get(&id).map(|m| m.state)
+    }
+    /// The slowdown of the passable colliders around a phasing motor.
+    pub(crate) fn motor_obstacle(&self, id: u32) -> f32 {
+        self.movement.motors.get(&id).map_or(0., |m| m.sinkhole.obstacle)
+    }
+    /// Takes the shut door leaf the motor last phased into.
+    pub(crate) fn motor_shut_leaf(&mut self, id: u32) -> Option<rapier3d::prelude::ColliderHandle> {
+        self.movement.motors.get_mut(&id)?.scratch.shut.take()
+    }
+    /// Center, half height and radius of the CharacterController, its
+    /// grounded state and the seconds since the role spawned.
+    pub(crate) fn motor_capsule(&self, id: u32) -> Option<(f32, f32, bool, f32)> {
+        let m = self.movement.motors.get(&id)?;
+        let (half, radius) = m.body();
+        Some((half, radius, m.grounded, m.active_time()))
+    }
+    /// Scp096StateController.AbilityState is Charging.
+    pub(crate) fn scp096_charging(&self, id: u32) -> bool {
+        self.movement.motors.get(&id).is_some_and(|m| m.effects.scp096 == Scp096State::Charging)
+    }
+    #[cfg(test)]
+    pub(crate) fn set_motor_shut_leaf(&mut self, id: u32, leaf: rapier3d::prelude::ColliderHandle) {
+        self.movement.motors.get_mut(&id).unwrap().scratch.shut = Some(leaf);
+    }
+    #[cfg(test)]
+    pub(crate) fn age_motor(&mut self, id: u32, seconds: f32, grounded: bool) {
+        self.movement.motors.get_mut(&id).unwrap().age(seconds, grounded);
+    }
+    pub(crate) fn motor_yaw(&self, id: u32) -> Option<f32> {
+        self.movement.motors.get(&id).map(|m| m.yaw(&self.layout))
+    }
+    pub(crate) fn motor_stalking(&self, id: u32) -> bool {
+        self.movement.motors.get(&id).is_some_and(|m| m.effects.stalking)
+    }
+    pub(crate) fn sinkhole_hidden(&self, id: u32) -> bool {
+        self.movement.motors.get(&id).is_some_and(|m| m.effects.sinkhole_hidden)
+    }
+    /// Scp096TryNotToCryAbility.IsActive doubles the dynamic Hume Shield regeneration.
+    pub(crate) fn trying_not_to_cry(&self, id: u32) -> bool {
+        self.movement
+            .motors
+            .get(&id)
+            .is_some_and(|m| m.effects.scp096 == Scp096State::TryingNotToCry)
+    }
+    pub(crate) fn rage_blocks_shield(&self, id: u32) -> bool {
+        use Scp096State::*;
+        self.movement.motors.get(&id).is_some_and(|m| {
+            matches!(m.effects.scp096, Enraged | Charging | PryingGate)
+        })
+    }
+    /// FpcMotor.ServerProcessFall after the Scp106 stalking check.
+    pub(crate) fn fall_damage(&mut self, srv: &mut Server, id: u32, damage: f32) -> bool {
+        use crate::damage::{translations, DamageHandler};
+        let Some(victim) = self.current_role(id).copied() else {
+            return false;
+        };
+        let handler = DamageHandler::universal(damage, translations::FALLDOWN);
+        if !self.deal_damage(srv, id, handler) {
+            return false;
+        }
+        // FpcFallDamageMessage falls back to the snapshot once the hub is dead.
+        let mut sound = NetworkWriter::new();
+        sound.write_u16(message_id(
+            "PlayerRoles.FirstPersonControl.NetworkMessages.FpcFallDamageMessage",
+        ));
+        if self.is_dead(id) {
+            crate::state::PlayerId(0).write_to(&mut sound).unwrap();
+            victim.point.write_position(&mut sound);
+            sound.write_i8(victim.role as i8);
+        } else {
+            let player = self.player_id(id).unwrap_or(0);
+            crate::state::PlayerId(player).write_to(&mut sound).unwrap();
+        }
+        for s in self.sessions.values().filter(|s| s.user.is_some()) {
+            srv.send_bytes(s.conn, sound.as_slice(), RELIABLE);
+        }
+        true
+    }
+    /// FpcNoclip.PermitPlayer and UnpermitPlayer.
+    pub(crate) fn permit_noclip(&mut self, srv: &mut Server, id: u32, enable: Option<bool>) {
+        if enable.unwrap_or(!self.movement.permitted.contains(&id)) {
+            self.movement.permitted.insert(id);
+            self.game_console(srv, id, "Noclip is now permitted.", "green");
+        } else {
+            self.movement.permitted.remove(&id);
+            self.set_noclip(id, false);
+            self.game_console(srv, id, "Noclip permission revoked.", "yellow");
+        }
+    }
+    /// FpcNoclip.IsActive is the AdminFlags noclip bit.
+    pub(crate) fn set_noclip(&mut self, id: u32, active: bool) {
+        if self.stats(id).is_none() {
+            return;
+        }
+        self.stats_mut(id).set_flag(crate::stats::admin::NOCLIP, active);
+        if let Some(m) = self.movement.motors.get_mut(&id) {
+            m.noclip = active;
+        }
+    }
+    /// FpcNoclipToggleMessage.ProcessMessage.
+    pub(crate) fn toggle_noclip(&mut self, srv: &mut Server, id: u32) {
+        if !self.movement.permitted.contains(&id) {
+            return;
+        }
+        if self.movement.motors.contains_key(&id) {
+            let active = self
+                .stats(id)
+                .is_some_and(|s| s.has_flag(crate::stats::admin::NOCLIP));
+            self.set_noclip(id, !active);
+        } else {
+            self.game_console(srv, id, "Noclip is not supported for this class.", "yellow");
+        }
+    }
+    pub(crate) fn reset_movement(
+        &mut self,
+        srv: &mut Server,
+        id: u32,
+        role: &mut PlayerRoleManager,
+    ) {
+        // FpcNoclip.ShutdownModule clears the flag with the old motor.
+        if self.movement.motors.remove(&id).is_some() {
+            self.set_noclip(id, false);
+        }
+        for receiver in self.movement.observers.values_mut() {
+            receiver.sent.remove(&id);
+            receiver.roles.remove(&id);
+            receiver.links.remove(&id);
+            receiver.seen.remove(&id);
+        }
+        let Some(settings) = crate::layout::settings(role.role) else {
+            return;
+        };
+        let Some(identity) = srv.identity_mut(id) else {
+            return;
+        };
+        if let Some(position) = self
+            .layout
+            .absolute(role.point.waypoint, role.point.relative)
+        {
+            identity.position = position;
+        } else if let Some(point) = self.layout.relative(identity.position, role.point.yaw) {
+            role.point = point;
+        }
+        identity.rotation = rotation(self.layout.world_yaw(role.point.waypoint, role.point.yaw));
+        let mut motor = Motor::new(settings, role.role, role.point);
+        let scale = self.movement.controllers.get(&id).and_then(|values| {
+            if let Some(gravity) = values.gravity {
+                motor.gravity = gravity;
+            }
+            values.scale
+        });
+        self.movement.motors.insert(id, motor);
+        if let Some(scale) = scale {
+            self.set_fpc_scale(srv, id, scale);
+        }
+    }
+    pub(crate) fn live_role(&self, srv: &Server, id: u32) -> PlayerRoleManager {
+        let mut role = *self.current_role(id).unwrap();
+        if let (Some(motor), Some(identity)) = (self.movement.motors.get(&id), srv.identity(id)) {
+            let yaw = motor.yaw(&self.layout);
+            role.point = self
+                .layout
+                .relative(identity.position, yaw)
+                .unwrap_or(SpawnPoint { yaw, ..role.point });
+            // FpcStandardRoleBase requests GetSyncValues(0) for spawn data.
+            role.point.yaw = yaw;
+        }
+        role
+    }
+    /// PlayerFollower: `Motor.ReceivedPosition` plus `MouseLook.LookAtDirection` (absolute yaw).
+    pub(crate) fn steer_dummy(&mut self, id: u32, position: [f32; 3], yaw: f32) {
+        let Some(point) = self.layout.relative(position, yaw) else {
+            return;
+        };
+        if let Some(motor) = self.movement.motors.get_mut(&id) {
+            motor.override_position(point);
+        }
+    }
+    pub(crate) fn apply_input(&mut self, id: u32, input: Input) {
+        let Some(motor) = self.movement.motors.get_mut(&id) else {
+            if input.position.is_some() {
+                tracing::debug!(target: "fpc", id, reason = "no_motor", "position rejected");
+            }
+            return;
+        };
+        motor.state = if input.state < 4 && motor.speeds[input.state as usize] != 0. {
+            input.state
+        } else {
+            2
+        };
+        motor.jump |= input.jump;
+        if let Some((waypoint, relative)) = input.position {
+            if self.layout.absolute(waypoint, relative).is_some() {
+                motor.has_report = true;
+                motor.fresh = true;
+                motor.reported.waypoint = waypoint;
+                motor.reported.relative = relative;
+            } else {
+                tracing::debug!(target: "fpc", id, waypoint, ?relative, reason = "unknown_waypoint", "position rejected");
+            }
+        }
+        if let Some(look) = input.look {
+            motor.look = look;
+        }
+    }
+
+    pub(crate) fn update_movement(&mut self, srv: &mut Server, dt: f32) {
+        self.update_elevators(srv, dt);
+        self.tick_intercom(srv);
+        let mut ids = std::mem::take(&mut self.movement.ids);
+        self.fill_hub_ids(&mut ids);
+        let mut humans = 0;
+        for &id in &ids {
+            if let Some(role) = self.current_role(id).map(|r| r.role) {
+                if role.is_alive() && !scp(role) && !visibility::flamingo(role) && self.movement.active(id) {
+                    humans += 1;
+                }
+            }
+        }
+        self.movement.last_human = humans == 1;
+        self.update_subcontrollers(srv, dt);
+        for &id in &ids {
+            if self.edit::<crate::state::PlayerEffectsController>(id, 2, 0).tick_durations(dt) {
+                self.edit::<crate::state::PlayerEffectsController>(id, 2, 1);
+            }
+            self.tick_radio(srv, id, dt);
+            self.tick_cardiac(srv, id, dt);
+            self.tick_concussion(id, dt);
+            self.tick_corpse(srv, id);
+            let point = self.current_role(id).map(|role| role.point);
+            match self.current_role(id).map(|r| r.role) {
+                Some(Role::Scp3114) => self.tick_skeleton(srv, id, dt),
+                Some(Role::Scp079) => self.tick_computer(srv, id, dt),
+                Some(Role::Scp049) => self.tick_doctor(srv, id),
+                Some(Role::Scp0492) => self.tick_bloodlust(srv, id, dt, &ids),
+                Some(Role::Scp096) => self.tick_096(srv, id, dt, &ids),
+                Some(Role::Scp106) => self.tick_106(srv, id, dt),
+                Some(Role::Scp173) => self.tick_173(srv, id, &ids),
+                Some(Role::Scp953) => self.tick_953(srv, id, dt, &ids),
+                Some(role) if visibility::flamingo(role) => self.tick_1507(srv, id, dt, &ids),
+                Some(Role::Scp939) => {
+                    self.tick_939(srv, id, dt);
+                    self.tick_mimic_point(srv, id);
+                }
+                _ => {}
+            }
+            let Some(m) = self.movement.motors.get(&id) else {
+                continue;
+            };
+            let mut modifiers = m
+                .effects
+                .inventory(self.get::<crate::state::Inventory>(id, 19).unwrap());
+            modifiers.sprint_disabled |= m.inventory_sprint_lock;
+            let disguise = self.current_role(id).and_then(|r| r.disguise);
+            let mut stamina = self.stats(id).map_or(1., |s| s.cur(StatId::Stamina));
+            let modifiers = self
+                .get::<crate::state::PlayerEffectsController>(id, 2)
+                .unwrap()
+                .movement(modifiers, stamina);
+            let mut modifiers = MovementModifiers { speed: modifiers.speed * self.hypothermia_speed(id), ..modifiers };
+            if self.caught_by_pinata(id) {
+                (modifiers.speed, modifiers.limit) = (0., 0.);
+            }
+            self.leap_through_glass(srv, id, dt);
+            let Some(motor) = self.movement.motors.get_mut(&id) else {
+                continue;
+            };
+            let Some(identity) = srv.identity_mut(id) else {
+                continue;
+            };
+            if let Some(point) = point.filter(|p| p.waypoint < 32) {
+                if let Some(chamber) = self.layout.elevator(point.waypoint) {
+                    chamber.carry(&mut identity.position);
+                }
+            }
+            motor.modifiers = modifiers;
+            motor.apply_disguise(disguise);
+            let frame_time = dt.min(motor::MAX_FRAME_TIME);
+            motor.update_stamina(&self.auth.config, frame_time, &mut stamina);
+            let before = identity.position;
+            let correction = motor.advance(&self.layout, &mut identity.position, dt, id);
+            motor.velocity = if frame_time > 0. && !motor.noclip {
+                std::array::from_fn(|i| (identity.position[i] - before[i]) / frame_time)
+            } else {
+                [0.; 3]
+            };
+            let yaw = motor.yaw(&self.layout);
+            let landing = motor.landing_damage.take();
+            identity.rotation = rotation(yaw);
+            let position = identity.position;
+            let now = srv.local_time();
+            if self.stats(id).is_some() {
+                self.stats_mut(id).set(StatId::Stamina, stamina, now);
+            }
+            if self.movement.foxes.contains_key(&id) {
+                self.fox_moved(srv, id);
+            }
+            if let Some(point) = self.layout.relative(position, yaw) {
+                self.edit::<PlayerRoleManager>(id, MANAGER, 0).point = point;
+                if let Some((resolved, reason)) = correction {
+                    self.send_position_override(srv, id, resolved, reason);
+                }
+                if let Some(damage) = landing.filter(|_| !modifiers.stalking) {
+                    self.fall_damage(srv, id, damage);
+                }
+            }
+        }
+        self.update_simulators(srv);
+        for &id in &ids {
+            if self.movement.flamingos.contains_key(&id) {
+                self.update_flamingo_model(srv, id, dt);
+            }
+            if self.movement.foxes.contains_key(&id) {
+                self.update_fox_model(srv, id, dt);
+            }
+        }
+        self.update_bodies(srv, &ids, dt);
+        self.update_grapples(srv, dt);
+        self.update_grappled_bodies(srv);
+        if self.movement.dogs.is_empty() {
+            self.movement.strides.clear();
+            self.movement.door_ripples.clear();
+        } else {
+            self.door_ripples(srv);
+            for &id in &ids {
+                self.tick_footsteps(srv, id, dt);
+            }
+            for &id in &ids {
+                if self.movement.dogs.contains_key(&id) {
+                    self.tick_surface_ripples(srv, id, &ids);
+                }
+            }
+        }
+        self.update_hazards(srv, &ids, dt);
+        self.update_clouds(srv, &ids, dt);
+        self.update_spawn_sequences(srv, &ids);
+        self.update_helicopter(srv, dt);
+        for &id in &ids {
+            if self.motor_stalking(id) {
+                self.sync_stalk_visibility(srv, id, &ids);
+            }
+        }
+        self.update_firearms(srv, &ids, dt);
+        self.update_throwables(srv, &ids, dt);
+        self.update_searches(srv, &ids);
+        self.update_pickups(srv, dt);
+        self.update_pickup_ripples(srv);
+        self.update_projectiles(srv);
+        self.spawn_for_opened_doors(srv);
+        self.update_lockers(srv, dt);
+        self.update_usables(srv, dt);
+        self.update_inventories(srv, &ids);
+        self.tick_spawn_protection(srv);
+        // PlayerStats.Update for every hub after the motors moved.
+        self.update_stats(srv, &ids, dt);
+        self.movement.elapsed += dt;
+        let interval = 1. / f32::from(self.auth.config.server_tickrate.clamp(10, 60));
+        if self.movement.elapsed < interval {
+            self.movement.ids = ids;
+            return;
+        }
+        self.movement.elapsed -= interval;
+        for &id in &ids {
+            let Some(receiver) = self.sessions.get(&id).filter(|s| s.user.is_some() && !s.dummy) else {
+                continue;
+            };
+            let conn = receiver.conn;
+            let bytes = self.position_message(srv, id, &ids);
+            srv.send_bytes(conn, bytes.as_slice(), RELIABLE);
+            self.movement.packet = bytes;
+        }
+        self.movement.ids = ids;
+    }
+
+    pub fn set_visibility_event(&mut self, event: Option<VisibilityEvent>) {
+        self.movement.visibility_event = event;
+    }
+    pub fn set_role_override(&mut self, event: Option<RoleOverride>) {
+        self.movement.role_override = event;
+    }
+    pub(crate) fn cache_role(&mut self, receiver: u32, id: u32, role: Role) -> bool {
+        self.movement
+            .observers
+            .entry(receiver)
+            .or_default()
+            .roles
+            .insert(id, role)
+            != Some(role)
+    }
+    /// ValidateVisibility without changing the receiver's cached disclosure.
+    pub(crate) fn validate_visibility(
+        &mut self,
+        srv: &Server,
+        receiver: u32,
+        id: u32,
+        surface: Option<bool>,
+    ) -> (bool, bool) {
+        let role = *self.current_role(id).unwrap();
+        let gameplay = self.sessions[&receiver].permissions & 0x800 != 0;
+        if let Some(motor) = self.movement.motors.get(&id).filter(|_| receiver != id) {
+            let viewer = self.current_role(receiver).unwrap().role;
+            let origin = self
+                .camera_position(receiver)
+                .unwrap_or(srv.identity(receiver).unwrap().position);
+            let surface = surface.unwrap_or_else(|| self.layout.surface(origin));
+            let pos = srv.identity(id).unwrap().position;
+            let distance = pos
+                .into_iter()
+                .zip(origin)
+                .map(|(x, y)| (x - y).powi(2))
+                .sum::<f32>();
+            let query = visibility::Query {
+                viewer,
+                target: role.role,
+                distance,
+                surface,
+                gameplay,
+                height: (pos[1] - origin[1]).powi(2),
+                now: self.uptime,
+                last_human: self.movement.last_human,
+            };
+            let viewer_motor = self.movement.motors.get(&receiver);
+            let viewer_stamina = self.stats(receiver).map_or(1., |s| s.cur(StatId::Stamina));
+
+            let sinkhole_visible = role.role == Role::Scp106 && motor.modifiers.sinkhole_hidden
+                && self.visible_from_sinkhole(receiver, motor, pos);
+            let voice = self.sessions.get(&id).map(|s| &s.voice);
+            let radio = voice.is_some_and(|v| v.speaking(srv.local_time(), 2))
+                && self.radio_link(srv, id, receiver);
+            let global = voice.is_some_and(|v| v.broadcasting(srv.local_time()));
+            let landline = self.landlines.connected(receiver, id);
+            // Scp939VisibilityController.BaseRangeForPlayer.
+            let sound_range = if viewer == Role::Scp939 {
+                let speaking = role.role.is_human() && voice.is_some_and(|v| v.sending(srv.local_time()));
+                self.sound_emission_range(id).max(if speaking { crate::voice::PROXIMITY_RANGE } else { 0. })
+            } else {
+                0.
+            };
+            let outlined = self.sees_outline(receiver, id);
+            let observer = self.movement.observers.entry(receiver).or_default();
+            let mut links = observer.links.get(&id).copied().unwrap_or_default();
+            links.radio |= radio;
+            links.global_voice |= global;
+            links.landline |= landline;
+            links.detonated |= self.warhead.detonated;
+            links.outline |= outlined;
+            links.rage_target |= viewer_motor.is_some_and(|m| m.rage.has_target(id));
+            links.sinkhole_visible |= sinkhole_visible;
+            if viewer == Role::Scp939 {
+                links.sound_range = sound_range;
+            }
+            let validated =
+                query.visible(viewer_motor, viewer_stamina, motor, links, id, &mut observer.seen);
+            return (validated, query.hide_role(validated, links));
+        }
+        (true, false)
+    }
+    fn resolve_pair(
+        &mut self,
+        srv: &Server,
+        receiver: u32,
+        id: u32,
+        surface: Option<bool>,
+    ) -> (bool, Role, bool) {
+        let (validated, hidden) = self.validate_visibility(srv, receiver, id, surface);
+        let role = *self.current_role(id).unwrap();
+        let gameplay = self.sessions[&receiver].permissions & 0x800 != 0;
+        let mut resolved = role.visible_role(id == receiver, gameplay);
+        let mut visible = true;
+        if surface.is_some() && receiver != id && self.movement.active(id) {
+            visible = self.movement.visibility_event.map_or(validated, |f| f(receiver, id, validated));
+        }
+        if hidden {
+            resolved = Role::Spectator;
+        }
+        self.movement.spoofed.reset();
+        if let Some(f) = self.movement.role_override {
+            resolved = f(id, receiver, resolved, &mut self.movement.spoofed);
+        }
+        let changed = self.cache_role(receiver, id, resolved);
+        (visible, resolved, changed)
+    }
+    pub(crate) fn initial_role(
+        &mut self,
+        srv: &mut Server,
+        receiver: u32,
+        id: u32,
+        role: PlayerRoleManager,
+    ) {
+        let (_, resolved, _) = self.resolve_pair(srv, receiver, id, None);
+        self.send_resolved(srv, receiver, id, role, resolved);
+        if resolved == role.role {
+            let conn = self.sessions[&receiver].conn;
+            self.sync_953(srv, id, "Scp953DisguiseController", crate::subroutines::Recipients::Conn(conn));
+            self.sync_camera(srv, id, self.sessions[&receiver].conn);
+            self.sync_skeleton(
+                srv,
+                id,
+                crate::subroutines::Recipients::Conn(self.sessions[&receiver].conn),
+            );
+        }
+    }
+    fn send_resolved(
+        &mut self,
+        srv: &mut Server,
+        receiver: u32,
+        id: u32,
+        role: PlayerRoleManager,
+        resolved: Role,
+    ) {
+        let conn = self.sessions[&receiver].conn;
+        let screen = (id == receiver && role.role == Role::Spectator && resolved == Role::Spectator)
+            .then(|| self.take_death_screen(id))
+            .flatten();
+        let w = &mut self.movement.role_writer;
+        w.reset();
+        w.write_u16(message_id("PlayerRoles.RoleSyncInfo"));
+        w.write_u32(id);
+        w.write_i8(resolved as i8);
+        match screen {
+            // SpectatorRole.WritePrivateSpawnData writes the handler's death screen once.
+            Some(screen) => {
+                w.write_u8(role.flags);
+                w.write_bytes(self.movement.spoofed.as_slice());
+                w.write_bytes(&screen);
+            }
+            None => role.write_spawn_data(w, id == receiver, self.movement.spoofed.as_slice()),
+        }
+        srv.send_bytes(conn, w.as_slice(), RELIABLE);
+    }
+    /// FpcServerPositionDistributor.SendRole follows a newly disclosed role
+    /// with the current RPC from each subroutine in prefab order.
+    fn disclose_subroutines(&self, srv: &mut Server, id: u32, role: Role, conn: sl_core::ConnId) {
+        use crate::subroutines::Recipients;
+        let Some(template) = crate::templates::template(role, self.holiday) else {
+            return;
+        };
+        for (index, class) in template.subroutines.iter().enumerate() {
+            let audience = Recipients::Conn(conn);
+            match role {
+                Role::Scp3114 if class == "Scp3114Identity" => {
+                    self.sync_skeleton(srv, id, audience)
+                }
+                Role::Scp3114 if class == "Scp3114Indicators" => {
+                    self.sync_skin_indicators(srv, id, audience)
+                }
+                Role::Scp096 => self.server_send_rpc(srv, id, class, audience, |w| {
+                    self.write_096(id, (index + 1) as u8, w)
+                }),
+                Role::Scp049 | Role::Scp0492 => self.disclose_049(srv, id, class, audience),
+                Role::Scp106 => self.disclose_106(srv, id, class, audience),
+                Role::Scp173 => self.disclose_173(srv, id, class, audience),
+                Role::Scp939 => self.disclose_939(srv, id, class, audience),
+                role if visibility::flamingo(role) => self.disclose_1507(srv, id, class, audience),
+                Role::Scp953 => self.disclose_953(srv, id, class, audience),
+                _ => {}
+            }
+        }
+    }
+    pub(crate) fn position_message(
+        &mut self,
+        srv: &mut Server,
+        receiver: u32,
+        ids: &[u32],
+    ) -> NetworkWriter {
+        let surface = self
+            .layout
+            .surface(srv.identity(receiver).unwrap().position);
+        let mut count = 0;
+        let mut body = std::mem::take(&mut self.movement.body);
+        body.reset();
+        for &id in ids {
+            if id == receiver || Some(id) == self.host {
+                continue;
+            }
+            if !self.movement.active(id) {
+                continue;
+            }
+            let (visible, resolved, role_changed) =
+                self.resolve_pair(srv, receiver, id, Some(surface));
+            let motor = &self.movement.motors[&id];
+            let role = *self.current_role(id).unwrap();
+            let player_id = self.get::<ReferenceHub>(id, 16).unwrap().id.0;
+            let observer = self.movement.observers.get_mut(&receiver).unwrap();
+            if visible {
+                count += 1;
+                PlayerId(player_id).write_to(&mut body).unwrap();
+                let sample = Sample {
+                    waypoint: role.point.waypoint,
+                    relative: role.point.relative.map(|x| (x * 256.) as i16),
+                    look: [role.point.horizontal(), motor.look[1]],
+                };
+                let prev = observer.sent.insert(id, sample).unwrap_or_default();
+                sample.write(&mut body, prev, motor.state, motor.grounded && !motor.noclip);
+            } else {
+                observer.sent.remove(&id);
+            }
+            if role_changed {
+                let wire_role = if resolved == Role::Spectator
+                    && ids.len() >= 6
+                    && crate::unity_random::stream().int(0, 500) >= 250
+                {
+                    Role::Overwatch
+                } else {
+                    resolved
+                };
+                self.send_resolved(srv, receiver, id, self.live_role(srv, id), wire_role);
+                if resolved == role.role {
+                    self.disclose_subroutines(srv, id, role.role, self.sessions[&receiver].conn);
+                }
+            }
+        }
+        let mut w = std::mem::take(&mut self.movement.packet);
+        w.reset();
+        w.write_u16(message_id(POSITIONS));
+        w.write_u16(count);
+        w.write_bytes(body.as_slice());
+        self.movement.body = body;
+        w
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::Game;
+    use sl_netlib::{NetConfig, NetManager};
+
+    pub(crate) fn outgoing(srv: &mut Server, conn: sl_core::ConnId, name: &str) -> Vec<Vec<u8>> {
+        let mut messages = Vec::new();
+        while let Some(batch) = srv.pop_outgoing(conn, RELIABLE) {
+            let mut reader = sl_mirror::Unbatcher::new();
+            reader.add_batch(&batch).unwrap();
+            while let Some((bytes, _)) = reader.get_next_message().unwrap() {
+                if bytes.starts_with(&message_id(name).to_le_bytes()) {
+                    messages.push(bytes.to_vec());
+                }
+            }
+        }
+        messages
+    }
+
+    #[test]
+    fn relative_position_uses_signed_truncated_offsets_and_a_null_waypoint_has_no_payload() {
+        let mut w = NetworkWriter::new();
+        w.write_u8(POSITION | LOOK | 2);
+        SpawnPoint {
+            waypoint: 201,
+            relative: [-128., -1.007, 127.999],
+            yaw: 0.,
+        }
+        .write_position(&mut w);
+        w.write_u16(32768);
+        w.write_u16(65535);
+        assert_eq!(&w.as_slice()[1..8], &[201, 0, 128, 255, 254, 255, 127]);
+        let input = Input::read(&mut NetworkReader::new(w.as_slice())).unwrap();
+        assert_eq!(
+            input.position,
+            Some((201, [-128., -257. / 256., 32767. / 256.]))
+        );
+        assert_eq!(input.look, Some([32768, 65535]));
+        let bytes = [POSITION | LOOK, 0, 1, 0, 2, 0];
+        let input = Input::read(&mut NetworkReader::new(&bytes)).unwrap();
+        assert_eq!(input.position, None);
+        assert_eq!(input.look, Some([1, 2]));
+    }
+
+    #[test]
+    fn optional_fields_and_jump_are_independent() {
+        for flags in 0u8..=255 {
+            let mut bytes = vec![flags];
+            if flags & POSITION != 0 {
+                bytes.extend([32, 0, 1, 0, 255, 0, 0]);
+            }
+            if flags & LOOK != 0 {
+                bytes.extend([1, 2, 3, 4]);
+            }
+            let mut r = NetworkReader::new(&bytes);
+            let input = Input::read(&mut r).unwrap();
+            assert_eq!(r.remaining(), 0);
+            assert_eq!(input.state, flags & 31);
+            assert_eq!(input.jump, flags & CUSTOM != 0);
+            assert_eq!(input.look, (flags & LOOK != 0).then_some([513, 1027]));
+            assert_eq!(
+                input.position,
+                (flags & POSITION != 0).then_some((32, [1., -1., 0.]))
+            );
+            bytes.pop();
+            assert!(Input::read(&mut NetworkReader::new(&bytes)).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn redisclosure_sends_prefab_order_once_to_recovering_observer() {
+        use crate::{subroutines::MESSAGE, test_support::Lobby};
+        let mut l = Lobby::new(3, Default::default()).await;
+        let [actor, observer, other] = [l.players[0], l.players[1], l.players[2]];
+        l.set_role(observer, Role::Spectator);
+        l.set_role(other, Role::Spectator);
+        let player = l.world.player_id(actor).unwrap() as u8;
+        for (role, lengths) in [
+            (Role::Scp096, &[2, 1, 0, 1, 32, 4, 4, 16, 0, 0][..]),
+            (Role::Scp049, &[1, 18, 13, 33, 32, 0][..]),
+            (Role::Scp0492, &[8, 0, 1, 13, 1][..]),
+            (Role::Scp106, &[22, 8, 1, 1, 13, 0, 0][..]),
+        ] {
+            l.set_role(actor, role);
+            l.drain();
+            l.world
+                .set_role_override(Some(|_, _, _, _| Role::Spectator));
+            l.world
+                .position_message(&mut l.server, observer, &l.players);
+            assert!(l.outgoing(observer, MESSAGE).is_empty());
+            l.world.set_role_override(None);
+            l.world
+                .position_message(&mut l.server, observer, &l.players);
+            let rpc = l.outgoing(observer, MESSAGE);
+            assert_eq!(rpc.len(), lengths.len(), "{role:?}");
+            for (i, (packet, &length)) in rpc.iter().zip(lengths).enumerate() {
+                assert_eq!(
+                    &packet[2..6],
+                    &[i as u8 + 1, player, role as u8, length],
+                    "{role:?} #{i}"
+                );
+                assert_eq!(packet.len(), 6 + usize::from(length));
+            }
+            if role == Role::Scp106 {
+                assert_eq!(&rpc[0][6..12], &[0, 0, 0, 0, 0, 255]);
+            }
+            l.world
+                .position_message(&mut l.server, observer, &l.players);
+            for id in [actor, observer, other] {
+                assert!(l.outgoing(id, MESSAGE).is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn forty_players_reuse_buffers_and_coalesce_mixed_lobby_stamina() {
+        let (net, _events) = NetManager::start(NetConfig {
+            port: 0,
+            bind_v4: std::net::Ipv4Addr::LOCALHOST,
+            bind_v6: None,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let mut srv = Server::new(
+            net.clone(),
+            sl_core::ServerConfig {
+                max_connections: 40,
+                ..Default::default()
+            },
+        );
+        let mut w = World::new(
+            sl_config::GameConfig {
+                online_mode: false,
+                server_tickrate: 20,
+                stamina_balance_immunity: 0.,
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+        );
+        w.layout = crate::layout::Layout::generate(1);
+        let mut ids = Vec::new();
+        for peer in 0..40 {
+            srv.on_transport_connected(peer, "127.0.0.1:2222".parse().unwrap(), &mut w);
+            w.on_add_player(&mut srv, peer + 1);
+            let id = srv.connection(peer + 1).unwrap().identity.unwrap();
+            ids.push(id);
+            w.server_set_role(
+                &mut srv,
+                id,
+                PlayerRoleManager {
+                    role: Role::ClassD,
+                    point: SpawnPoint {
+                        waypoint: 32,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+        }
+        let start = w.layout.absolute(32, [0.; 3]).unwrap();
+        let scene = &mut w.layout.scene;
+        scene.colliders.insert(
+            rapier3d::prelude::ColliderBuilder::cuboid(10., 0.5, 10.)
+                .translation([start[0], start[1] - 1.4, start[2]].into())
+                .user_data(2),
+        );
+        scene.queries.update(&scene.colliders);
+        let mut buffer = std::ptr::null();
+        for frame in 1..=12 {
+            for &id in &ids {
+                w.apply_input(
+                    id,
+                    Input {
+                        position: Some((32, [frame as f32 * 0.1, 0., 0.])),
+                        state: 3,
+                        jump: false,
+                        look: None,
+                    },
+                );
+            }
+            w.update_movement(&mut srv, 0.05);
+            let bytes = w.movement.packet.as_slice();
+            assert_eq!(&bytes[2..4], &39u16.to_le_bytes());
+            if frame == 2 {
+                buffer = bytes.as_ptr();
+            }
+            if frame > 2 {
+                assert_eq!(bytes.as_ptr(), buffer);
+            }
+        }
+        assert!(ids.iter().all(|id| w.stats(*id).unwrap().cur(StatId::Stamina) < 1.));
+        for (i, &id) in ids[28..].iter().enumerate() {
+            w.server_set_role(
+                &mut srv,
+                id,
+                PlayerRoleManager {
+                    role: [
+                        Role::None,
+                        Role::Filmmaker,
+                        Role::Overwatch,
+                        Role::Spectator,
+                        Role::Destroyed,
+                    ][i % 5],
+                    ..Default::default()
+                },
+            );
+        }
+        // The owner and Team.Dead predicate is independent of verification.
+        for i in [0, 28] {
+            w.sessions.get_mut(&ids[i]).unwrap().user = None;
+        }
+        w.update_movement(&mut srv, 0.05);
+        for conn in 1..=40 {
+            while srv.pop_outgoing(conn, RELIABLE).is_some() {}
+            srv.connection_mut(conn).unwrap().enqueue_count = 0;
+        }
+        // Warm a complete cycle, draining between ticks as the transport does.
+        for frame in 14..=17 {
+            for &id in &ids[..28] {
+                w.apply_input(
+                    id,
+                    Input {
+                        position: Some((32, [frame as f32 * 0.1, 0., 0.])),
+                        state: 3,
+                        jump: false,
+                        look: None,
+                    },
+                );
+            }
+            let allocations = allocation_counter::measure(|| w.update_movement(&mut srv, 0.05));
+            if frame == 17 {
+                assert_eq!(allocations.count_total, 0);
+            } else {
+                for conn in 1..=40 {
+                    while srv.pop_outgoing(conn, RELIABLE).is_some() {}
+                    srv.connection_mut(conn).unwrap().enqueue_count = 0;
+                }
+            }
+        }
+        for (i, &id) in ids.iter().enumerate() {
+            let conn = w.sessions[&id].conn;
+            // Only verified receivers also get a position message.
+            assert_eq!(
+                srv.connection(conn).unwrap().enqueue_count,
+                if matches!(i, 0 | 28) { 1 } else { 2 }
+            );
+            let stats = outgoing(
+                &mut srv,
+                conn,
+                "PlayerStatsSystem.SyncedStatMessages+StatMessage",
+            );
+            let recipients = if i < 28 { &ids[i..=i] } else { &ids[..28] };
+            assert_eq!(stats.len(), recipients.len());
+            for (bytes, player) in stats.iter().zip(recipients) {
+                assert_eq!(bytes[2..6], player.to_le_bytes());
+                assert_eq!(bytes[6..8], [2, 0]);
+            }
+        }
+        net.stop();
+    }
+    #[tokio::test]
+    async fn movement_updates_snapshots_and_observer_deltas() {
+        let (net, _events) = NetManager::start(NetConfig {
+            port: 0,
+            bind_v4: std::net::Ipv4Addr::LOCALHOST,
+            bind_v6: None,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let mut srv = Server::new(net.clone(), Default::default());
+        let mut w = World::new(
+            sl_config::GameConfig {
+                online_mode: false,
+                server_tickrate: 60,
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+        );
+        w.layout = crate::layout::Layout::generate(1);
+        let add = |w: &mut World, srv: &mut Server, peer| {
+            srv.on_transport_connected(peer, "127.0.0.1:2222".parse().unwrap(), w);
+            w.on_add_player(srv, peer + 1);
+            srv.connection(peer + 1).unwrap().identity.unwrap()
+        };
+        let a = add(&mut w, &mut srv, 0);
+        let role = PlayerRoleManager {
+            role: Role::ClassD,
+            point: SpawnPoint {
+                waypoint: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        w.server_set_role(&mut srv, a, role);
+        let start = srv.identity(a).unwrap().position;
+        // Isolate the delta codec from the randomly selected Class-D spawn.
+        let scene = &mut w.layout.scene;
+        scene.colliders.insert(
+            rapier3d::prelude::ColliderBuilder::cuboid(4., 0.5, 4.)
+                .translation([start[0], start[1] - 1.4, start[2]].into())
+                .user_data(2),
+        );
+        scene.queries.update(&scene.colliders);
+        let input =
+            message_id("PlayerRoles.FirstPersonControl.NetworkMessages.FpcFromClientMessage");
+        w.on_message(
+            &mut srv,
+            1,
+            input,
+            &mut NetworkReader::new(&[POSITION | LOOK | 3, 32, 16, 0, 0, 0, 0, 0, 0, 64, 1, 2]),
+        )
+        .unwrap();
+        w.update_movement(&mut srv, 1. / 60.);
+        assert_eq!(srv.identity(a).unwrap().position[0], start[0] + 0.0625);
+        let b = add(&mut w, &mut srv, 1);
+        let ids = [a, b];
+        let snapshot = w.role_pack(&srv, b);
+        let point = w.current_role(a).unwrap().point;
+        let mut position = NetworkWriter::new();
+        point.write_position(&mut position);
+        assert_eq!(&snapshot.as_slice()[9..16], position.as_slice());
+        assert_eq!(&snapshot.as_slice()[16..18], &[0, 64]);
+        let full = w.position_message(&mut srv, b, &ids);
+        assert_eq!(
+            &full.as_slice()[2..6],
+            &[1, 0, 1, POSITION | LOOK | CUSTOM | 3]
+        );
+        assert_eq!(&full.as_slice()[6..13], position.as_slice());
+        assert_eq!(&full.as_slice()[13..], &[0, 64, 1, 2]);
+        assert_eq!(
+            &w.position_message(&mut srv, b, &ids).as_slice()[2..],
+            &[1, 0, 1, CUSTOM | 3]
+        );
+        assert_eq!(
+            &w.position_message(&mut srv, a, &ids).as_slice()[2..],
+            &[0, 0]
+        );
+        w.set_noclip(a, true);
+        assert_eq!(w.position_message(&mut srv, b, &ids).as_slice()[5], 3);
+        w.set_noclip(a, false);
+        w.on_message(&mut srv, 1, input, &mut NetworkReader::new(&[CUSTOM | 2]))
+            .unwrap();
+        w.update_movement(&mut srv, 0.01);
+        assert!(!w.movement.motors[&a].grounded);
+        assert!(srv.identity(a).unwrap().position[1] > start[1]);
+        assert_eq!(
+            w.position_message(&mut srv, b, &ids).as_slice()[5],
+            POSITION | 2
+        );
+        assert_eq!(w.position_message(&mut srv, b, &ids).as_slice()[5], 2);
+        w.server_set_role(&mut srv, b, role);
+        srv.identity_mut(b).unwrap().position[0] += 150.;
+        assert_eq!(
+            &w.position_message(&mut srv, b, &ids).as_slice()[2..],
+            &[0, 0]
+        );
+        assert_eq!(w.movement.observers[&b].roles[&a], Role::Spectator);
+        let _ = outgoing(&mut srv, 2, "PlayerRoles.RoleSyncInfo");
+        w.set_visibility_event(Some(|_, _, _| true));
+        assert_eq!(w.position_message(&mut srv, b, &ids).as_slice()[2], 1);
+        assert!(outgoing(&mut srv, 2, "PlayerRoles.RoleSyncInfo").is_empty());
+        w.set_role_override(Some(|_, _, role, w| {
+            assert_eq!(role, Role::Spectator);
+            w.write_u8(77);
+            Role::Scientist
+        }));
+        w.position_message(&mut srv, b, &ids);
+        w.position_message(&mut srv, b, &ids);
+        let messages = outgoing(&mut srv, 2, "PlayerRoles.RoleSyncInfo");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(&messages[0][6..8], &[Role::Scientist as u8, 77]);
+        w.set_role_override(None);
+        w.set_visibility_event(None);
+        w.position_message(&mut srv, b, &ids);
+        srv.identity_mut(b).unwrap().position = start;
+        assert_eq!(
+            w.position_message(&mut srv, b, &ids).as_slice()[5],
+            POSITION | LOOK | 2
+        );
+        w.server_set_role(&mut srv, a, role);
+        assert_eq!(
+            w.position_message(&mut srv, b, &ids).as_slice()[5],
+            POSITION | LOOK | CUSTOM | 2
+        );
+        srv.destroy(a, &mut w);
+        assert!(!w.movement.motors.contains_key(&a));
+        assert!(!w.movement.observers[&b].sent.contains_key(&a));
+        net.stop();
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "sl-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+physx-sys = "0.8.2"
+rapier3d = "0.22"

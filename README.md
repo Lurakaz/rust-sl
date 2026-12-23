@@ -1,0 +1,242 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="rust-sl: an SCP: Secret Laboratory dedicated server, rewritten in Rust" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/trypr0x/rust-sl/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/trypr0x/rust-sl?style=flat-square&color=E8622C"></a>
+  <a href="https://github.com/trypr0x/rust-sl/actions/workflows/release.yml"><img alt="Release build" src="https://img.shields.io/github/actions/workflow/status/trypr0x/rust-sl/release.yml?style=flat-square&label=build"></a>
+  <a href="LICENSE"><img alt="License: CC BY-NC-SA 4.0" src="https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-2B2F36?style=flat-square"></a>
+  <img alt="SCP:SL 15.0" src="https://img.shields.io/badge/SCP%3ASL-15.0-2B2F36?style=flat-square">
+  <img alt="Made in Brazil" src="https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009C3B?style=flat-square&labelColor=FFDF00">
+</p>
+
+**rust-sl** is a from-scratch reimplementation of the **SCP: Secret Laboratory** dedicated
+server in Rust. It speaks the same wire protocol as the official server (LiteNetLib transport,
+Mirror messages, central authentication), so the **unmodified game client** connects to it as
+if it were the real thing.
+
+The official server is a headless Unity build. rust-sl rebuilds each layer from the decompiled
+C# and the game's own assets: transport, serialization, authentication, configuration, map
+generation, physics and game logic.
+
+On the same 2-vCPU machine with 100 players moving and shooting, rust-sl holds **48.6 frames/s**
+where the official server drops to **3.4**. It also uses about a fifth of the memory and starts
+in under a second. [Full benchmark →](#performance)
+
+> [!IMPORTANT]
+> rust-sl is an independent project and is not affiliated with or endorsed by Northwood Studios.
+> It ships no game files. The data in [`data/`](data/) is extracted from a local install of the
+> dedicated server with the tools in [`tools/asset-dump/`](tools/asset-dump/).
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Status](#status)
+- [Performance](#performance)
+- [Architecture](#architecture)
+- [Building from source](#building-from-source)
+- [Known limitations](#known-limitations)
+- [License](#license)
+
+## Quick start
+
+You need a local install of the **SCP: Secret Laboratory Dedicated Server** from Steam (app
+`996560`). rust-sl reads its `ConfigTemplates` and is a drop-in replacement for its executable.
+
+1. Download the archive for your platform from the [latest release](https://github.com/trypr0x/rust-sl/releases/latest).
+2. Run it from inside the dedicated server folder, with the same arguments as the original:
+
+```sh
+cd "<SCP Secret Laboratory Dedicated Server>"
+/path/to/sl-server -port7777
+```
+
+| Argument | Effect |
+|---|---|
+| `-port<N>` | UDP port (required) |
+| `-appdatapath <dir>` | data folder, instead of `%AppData%/SCP Secret Laboratory` |
+| `-configpath <dir>` | configuration folder |
+| `-console<port>` | attach to the LocalAdmin console (colored output, status codes, commands) |
+| `-id<pid>` | exit when that process (LocalAdmin) exits |
+| `-heartbeat` | send LocalAdmin a heartbeat every 5 seconds |
+| `-disableconfigvalidation` | skip validating configs against the templates |
+| `-txbuffer` / `-rxbuffer` | socket buffer sizes |
+
+Logging goes through `tracing`. For example, `RUST_LOG=info,fpc=debug` also logs why position
+updates were rejected or corrected.
+
+## Status
+
+Every subsystem of the 15.0 server is implemented and reviewed against the decompiled source.
+The per-subsystem details are in [`docs/STATUS.md`](docs/STATUS.md).
+
+| Area | Covers |
+|---|---|
+| Networking | LiteNetLib (6 channels, fragmentation, A2S), Mirror runtime, central auth, preauth |
+| Players | connection, bans, mutes, whitelist, reserved slots, Remote Admin, dummies, admin toys |
+| World | map generation, doors, lifts, SCP-914, lockers, lighting, generators, intercom, phones, CASSIE, tesla gates, pocket dimension, warhead, decontamination |
+| Gameplay | all roles and damage handlers, first-person movement, ragdolls, respawn waves |
+| SCPs | 049, 049-2, 079, 096, 106, 173, 939, 953, 1507, 3114 |
+| Items | every firearm, animated hitboxes with lag compensation, PhysX pickups, all usable SCP items, holiday content |
+
+## Performance
+
+rust-sl v1.0.0 against the official dedicated server (`15.0.0-public-beta-2`) on the same VPS,
+with the same configuration, the same map seed and the same scripted load. Every dummy walks,
+shoots, uses items and uses SCP abilities at once. Each value is the mean of two runs.
+
+| Players | Server | Frames/s (target 60) | p95 frame time | CPU mean / p95 | Memory (RSS) |
+|--:|---|--:|--:|--:|--:|
+| 0 | official | 59.8 | 18 ms | 81% / 88% | 1,514 MB |
+|   | **rust-sl** | **60.0** | 18 ms | **9% / 11%** | **211 MB** |
+| 10 | official | 47.2 | 31 ms | 127% / 130% | 1,564 MB |
+|   | **rust-sl** | **59.9** | 19 ms | 26% / 30% | 249 MB |
+| 25 | official | 22.6 | 68 ms | 123% / 127% | 1,595 MB |
+|   | **rust-sl** | **59.7** | 21 ms | 54% / 72% | 263 MB |
+| 50 | official | 9.5 | 158 ms | 118% / 122% | 1,683 MB |
+|   | **rust-sl** | **57.0** | 24 ms | 73% / 88% | 298 MB |
+| 100 | official | 3.4 | 435 ms | 115% / 118% | 1,849 MB |
+|   | **rust-sl** | **48.6** | 32 ms | 90% / 97% | 347 MB |
+
+|   | official | rust-sl |
+|---|--:|--:|
+| Startup to "Waiting for players" (median of 10) | 21.4 s | 0.67 s |
+| Size on disk | 675 MB (install) | 53 MB (executable) |
+
+100% CPU is one full core, and the VPS has two. From 10 players up the official server is
+saturated and its CPU stops climbing, so compare frame rates there.
+
+<details>
+<summary><b>Methodology and caveats</b></summary>
+
+**Hardware.** KVM VPS, 2 vCPU Xeon E5-2680 v4 @ 2.40 GHz, 3.8 GB RAM, Ubuntu 26.04. Only one
+server ran at a time.
+
+**Load.** In every ten dummies there are five shooters, one Class-D with medkits, one scientist
+and three SCPs, all in god mode. They are told to walk at 2.5 m/s, turn, jump, fire six-second
+bursts, reload, heal and attack. Both servers confirmed the same number of actions in every run
+(84,269 at 100 players).
+
+**Measurement.** Each run has 30 s standing and 90 s under load, or 60 s idle with no players.
+CPU and memory are sampled from `/proc` once per second. Frames are counted one by one, with a
+LabAPI plugin on the official server and a uprobe on rust-sl. The official `tps` command
+reported 50 in every run, even at 3 frames/s, so it was not used.
+
+**Caveats.**
+- Dummies have no network connection. The cost of serializing and sending state to real
+  clients, which grows with the number of observers, is not measured on either server.
+- `dummy action` commands have a cost of their own that real clients don't generate.
+- Dummies can't throw grenades on either server, so the load has no explosions.
+- This is two runs on one VPS with one seed. rust-sl's mean CPU varied by up to 13 points
+  between runs, and it does not hold 60 frames/s at 100 players.
+
+To reproduce on a clean Ubuntu machine, as root:
+
+```sh
+tools/bench/setup.sh sl-server-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+tools/bench/run_all.sh results
+python3 tools/bench/report.py results
+```
+
+</details>
+
+## Architecture
+
+```
+                ┌──────────────────────────────────────────────┐
+                │                 sl-server                    │  binary: args, startup,
+                │   main loop · central · preauth · A2S        │  replaces Unity's player loop
+                └───────────────┬──────────────────────────────┘
+                                │
+          ┌─────────────────────┼─────────────────────┐
+          ▼                     ▼                     ▼
+   ┌─────────────┐       ┌─────────────┐       ┌─────────────┐
+   │   sl-game   │       │  sl-config  │       │   sl-auth   │
+   │ game logic, │       │ YamlConfig, │       │ ECDSA,      │
+   │ map, roles, │       │ GameConfig  │       │ central key,│
+   │ movement    │       │             │       │ preauth     │
+   └──────┬──────┘       └─────────────┘       └─────────────┘
+          ▼
+   ┌─────────────┐       ┌─────────────┐       ┌─────────────┐
+   │   sl-core   │──────▶│  sl-mirror  │──────▶│  sl-netlib  │
+   │ server-side │       │ writer and  │       │ LiteNetLib  │
+   │ Mirror      │       │ reader,     │       │ protocol 13,│
+   │ runtime     │       │ batching    │       │ UDP         │
+   └─────────────┘       └─────────────┘       └─────────────┘
+```
+
+| Crate | Role | Original counterpart |
+|---|---|---|
+| [`sl-netlib`](crates/sl-netlib) | LiteNetLib transport: connections, channels, ACKs, merging, fragmentation, ping, A2S | `LiteNetLib4Mirror` |
+| [`sl-mirror`](crates/sl-mirror) | Mirror wire format: `NetworkWriter`/`NetworkReader`, compression, batching, stable IDs | `Mirror` |
+| [`sl-core`](crates/sl-core) | Server-side Mirror runtime: connections, spawning, observers, SyncVars, RPCs, authority | `NetworkServer`, `NetworkIdentity` |
+| [`sl-auth`](crates/sl-auth) | Preauth, ECDSA signatures, central server key, bans, rate limiting | `CentralAuth`, `CustomLiteNetLib4MirrorTransport` |
+| [`sl-config`](crates/sl-config) | `YamlConfig`, the dedicated server folder layout, `config_gameplay.txt` | `GameCore.ConfigFile` |
+| [`sl-physics`](crates/sl-physics) | PhysX 4.1 scene for capsules, queries, ragdolls and pickups | Unity physics |
+| [`sl-game`](crates/sl-game) | Everything else: players, permissions, map, roles, movement, items, SCPs | `Northwood.SCPSL` |
+| [`sl-server`](crates/sl-server) | The binary: arguments, startup sequence, main loop, shutdown | `ServerStatic`, `CustomNetworkManager` |
+
+The project follows four rules:
+- **Wire compatibility is exact.** Message IDs, field order, dirty masks, channels and timings
+  match the original byte for byte. If the original client can tell the difference, it's a bug.
+- **Data comes from the assets.** Prefab values, asset IDs, room layouts, colliders and spawn
+  points are extracted from the game files, never guessed.
+- **Client input is untrusted.** Nothing a client sends can panic the server, and everything
+  from the network is bounds-checked.
+- **Code traces back to the source.** Doc comments name the original C# member each piece
+  implements.
+
+Confirmed protocol details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Building from source
+
+Requires stable Rust and a C++ compiler (MSVC on Windows). `sl-physics` builds PhysX 4.1.1
+from source; Unity 15.0 ships 4.1.2. The map colliders in `data/geometry.bin` are embedded
+in the executable.
+
+```sh
+cargo build --release
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Tests cover the wire format, the handshake, authentication, map generation (including spawn
+sequence digests for fixed seeds), roles, movement, items and SCP abilities.
+
+### Regenerating the data
+
+[`data/`](data/) holds what the server needs from the Unity assets: `NetworkManager` values,
+the 1,229 `NetworkIdentity` prefabs and their asset IDs, the Facility scene identities, room
+layouts, colliders, hitboxes, animators and spawn points. To regenerate it from a local install:
+
+```sh
+python -m venv .venv && .venv/bin/pip install -r tools/asset-dump/requirements.txt
+for script in dump layout bounds roles reflection hitboxes animators items scp914 toys; do
+  .venv/bin/python "tools/asset-dump/$script.py" "<install>/SCPSL_Data"
+done
+```
+
+The file formats are described in [`data/README.md`](data/README.md).
+
+## Known limitations
+
+- **No public server list.** The public source does not include public server list
+  registration or verification, and `!verify` and the other `!` central commands answer that the
+  feature isn't included. It stays out until Northwood approves it.
+- **Look-at and hand IK** on hitboxes use an in-house solver, because Unity's is closed source.
+- **PhysX version.** rust-sl builds PhysX 4.1.1 and the game uses 4.1.2.
+- **Holiday content** follows the original holiday checks and is off in the stock 15.0 build.
+  It has only been exercised by automated tests.
+
+Found a difference from the official server? Please [open an issue](https://github.com/trypr0x/rust-sl/issues)
+with the steps to reproduce it.
+
+## License
+
+Copyright © 2026 [TryPr0x](https://trypr0x.lol). Licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). You may use, modify and
+share it for non-commercial purposes with attribution, and derivatives must use the same license.
+See [`LICENSE`](LICENSE).
+
+<sub>SCP: Secret Laboratory is a trademark of Northwood Studios. This project is not affiliated
+with or endorsed by Northwood Studios.</sub>

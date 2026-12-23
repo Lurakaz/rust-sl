@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320">
+  <title>rust-sl — SCP: Secret Laboratory dedicated server in Rust</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C0E11"/>
+      <stop offset="1" stop-color="#191C22"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="0.2" cy="0.5" r="0.45">
+      <stop offset="0" stop-color="#E8622C" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#E8622C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="core" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#20242B"/>
+      <stop offset="1" stop-color="#101216"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="320" rx="20" fill="url(#bg)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#grid)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#glow)"/>
+
+  <!-- faixa de contenção -->
+  <g opacity="0.9">
+    <rect x="0" y="296" width="1280" height="6" fill="#E8622C" opacity="0.15"/>
+    <path d="M1040 0h28l-60 320h-28zM1090 0h28l-60 320h-28zM1140 0h28l-60 320h-28z" fill="#E8622C" opacity="0.06"/>
+  </g>
+
+  <!-- logo -->
+  <g transform="translate(96 64) scale(1.5)">
+    <circle cx="64" cy="64" r="54" fill="none" stroke="#E8622C" stroke-width="10" stroke-dasharray="7.07 7.07" transform="rotate(-3.75 64 64)"/>
+    <circle cx="64" cy="64" r="48" fill="url(#core)" stroke="#E8622C" stroke-width="5"/>
+    <polygon points="64,34 89.98,49 89.98,79 64,94 38.02,79 38.02,49" fill="none" stroke="#F3F1EC" stroke-width="4" stroke-linejoin="round"/>
+    <g stroke="#F3F1EC" stroke-width="4.5" stroke-linecap="round">
+      <line x1="64" y1="34" x2="64" y2="50"/>
+      <line x1="89.98" y1="79" x2="76.12" y2="71"/>
+      <line x1="38.02" y1="79" x2="51.88" y2="71"/>
+    </g>
+    <circle cx="64" cy="64" r="6" fill="#E8622C"/>
+  </g>
+
+  <!-- texto -->
+  <g font-family="ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace">
+    <text x="352" y="150" font-size="96" font-weight="700" fill="#F3F1EC" letter-spacing="-2">rust<tspan fill="#E8622C">-</tspan>sl</text>
+    <text x="356" y="200" font-size="24" fill="#B9B6AE" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">An SCP: Secret Laboratory dedicated server, rewritten in Rust</text>
+    <text x="356" y="244" font-size="16" fill="#6F737B" letter-spacing="1.5">LITENETLIB · MIRROR · TOKIO  —  WORKS WITH THE UNMODIFIED CLIENT</text>
+  </g>
+</svg>

@@ -1,0 +1,721 @@
+{
+  "words": {
+    "77560": [
+      "Atkins\r",
+      "Arbuckle\r",
+      "Anderson Perry\r",
+      "May\r",
+      "Byrne\r",
+      "Matthews\r",
+      "Taylor\r",
+      "Richard\r",
+      "Michelsen\r",
+      "Hemmingsen\r",
+      "Henriksen\r",
+      "Koch\r",
+      "Schmidt\r",
+      "Kirkegaard\r",
+      "Spidersen\r",
+      "Svenson\r",
+      "Ingvar\r",
+      "Bj\u00f8rnsen\r",
+      "Petterson\r",
+      "Tr\u00f8mpjorn\r",
+      "Smith\r",
+      "Dela Cruz\r",
+      "Nowak\r",
+      "Sugianto\r",
+      "Jomar\r",
+      "Tan\r",
+      "Murphy\r",
+      "Law\r",
+      "Southstone\r",
+      "Hashing\r",
+      "M\u00f8ller\r",
+      "Brz\u0119czyszczykiewicz\r",
+      "Elfic\r",
+      "Watterson\r",
+      "Fitzgerald\r",
+      "Verde\r",
+      "Writer\r",
+      "Wi Tu\r",
+      "Vectorum\r",
+      "Vecla\r",
+      "Maldesei\r",
+      "Kurt\r",
+      "Bangalter\r",
+      "Nathansen"
+    ],
+    "77558": [
+      "Q0hBSVI\r",
+      "TUFO\r",
+      "V09NQU4\r",
+      "RVZJTCBCVVJHRVI\r",
+      "RE9H\r",
+      "Q0FU\r",
+      "Q0FS\r",
+      "RklSRVM\r",
+      "RlJJRVM\r",
+      "SE9SUk9S\r",
+      "V09PRENISVBQRVI\r",
+      "QkFaSU5HQQ\r",
+      "Q09XQUJVTkdB\r",
+      "RVJST1I\r",
+      "SUNFQ1JFQU0\r",
+      "Q09H\r",
+      "QlJBSU4\r",
+      "SkFS\r",
+      "TUFDSElORQ\r",
+      "RlVOS1k\r",
+      "Q0hFRVNF\r",
+      "QlVMTA\r",
+      "Q0FGRkVJTkU\r",
+      "TU9DSEE\r",
+      "Uk9PVA\r",
+      "QkFOTkVE\r",
+      "SU5URVJORVQ\r",
+      "QkFCWUxPTg\r",
+      "QkFCRUw\r",
+      "SUNBUlVT\r",
+      "UkVEIEhFUlJJTkc\r",
+      "VEFCTEU\r",
+      "RE9PUg\r",
+      "RklTSA\r",
+      "S0VZQ0FSRA\r",
+      "U0lMRU5DRQ\r",
+      "UElaWkE\r",
+      "UElDS0xFUw\r",
+      "SEVDS0xFUg\r",
+      "Q0hPV0RFUg\r",
+      "SSBBTSA5MTQ\r",
+      "VElNQlVLVFU\r",
+      "QVVTVFJBTElB\r",
+      "S1VBTEEgTFVNUFVS\r",
+      "Q0hPQ09MQVRF"
+    ],
+    "77555": [
+      "Cpt."
+    ],
+    "77557": [
+      "Eng."
+    ],
+    "77559": [
+      "Ofc."
+    ],
+    "77561": [
+      "Pvt."
+    ],
+    "77563": [
+      "Spec."
+    ],
+    "77562": [
+      "Sgt."
+    ],
+    "77556": [
+      "Dr."
+    ]
+  },
+  "cards": {
+    "8": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedRank",
+          "mesh": {
+            "m_FileID": 0,
+            "m_PathID": 4116
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.2146226465702057,
+            "g": 0.23147805035114288,
+            "b": 0.8584905862808228,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 2,
+          "armoryLevel": 3,
+          "adminLevel": 2,
+          "color": {
+            "r": 0.7843137383460999,
+            "g": 0.6509804129600525,
+            "b": 0.18039211630821228,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77555,
+          "roles": []
+        },
+        {
+          "kind": "SerialNumber",
+          "length": 9,
+          "suffix": 2
+        }
+      ]
+    },
+    "10": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 2,
+          "armoryLevel": 3,
+          "adminLevel": 2,
+          "color": {
+            "r": 0.0,
+            "g": 0.0,
+            "b": 0.0,
+            "a": 0.0
+          }
+        }
+      ]
+    },
+    "6": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 3,
+          "armoryLevel": 0,
+          "adminLevel": 1,
+          "color": {
+            "r": 0.1137254610657692,
+            "g": 0.1137254610657692,
+            "b": 0.1137254610657692,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.11764705926179886,
+            "g": 0.45098039507865906,
+            "b": 0.16470588743686676,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedWear",
+          "wearLevel": 1
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77557,
+          "roles": []
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 3,
+          "textColor": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "65": {
+      "custom": true,
+      "details": [
+        {
+          "kind": "CustomItemName"
+        },
+        {
+          "kind": "CustomPerms"
+        },
+        {
+          "kind": "CustomTint"
+        },
+        {
+          "kind": "CustomLabel"
+        }
+      ]
+    },
+    "66": {
+      "custom": true,
+      "details": [
+        {
+          "kind": "CustomItemName"
+        },
+        {
+          "kind": "CustomPerms"
+        },
+        {
+          "kind": "CustomTint"
+        },
+        {
+          "kind": "CustomLabel"
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77560,
+          "fallback": null,
+          "roles": []
+        },
+        {
+          "kind": "PredefinedWear",
+          "wearLevel": 5
+        },
+        {
+          "kind": "CustomSerialNumber"
+        }
+      ]
+    },
+    "64": {
+      "custom": true,
+      "details": [
+        {
+          "kind": "CustomItemName"
+        },
+        {
+          "kind": "CustomPerms"
+        },
+        {
+          "kind": "CustomTint"
+        },
+        {
+          "kind": "CustomLabel"
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77560,
+          "fallback": null,
+          "roles": []
+        },
+        {
+          "kind": "CustomWear"
+        }
+      ]
+    },
+    "63": {
+      "custom": true,
+      "details": [
+        {
+          "kind": "CustomItemName"
+        },
+        {
+          "kind": "CustomPerms"
+        },
+        {
+          "kind": "CustomTint"
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77560,
+          "fallback": null,
+          "roles": []
+        },
+        {
+          "kind": "CustomSerialNumber"
+        },
+        {
+          "kind": "CustomRank",
+          "count": 4
+        }
+      ]
+    },
+    "9": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 3,
+          "armoryLevel": 0,
+          "adminLevel": 3,
+          "color": {
+            "r": 0.14150938391685486,
+            "g": 0.14150938391685486,
+            "b": 0.14150938391685486,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.6235294342041016,
+            "g": 0.08627451211214066,
+            "b": 0.30980393290519714,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 6,
+          "textColor": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "4": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 1,
+          "armoryLevel": 1,
+          "adminLevel": 1,
+          "color": {
+            "r": 0.1137254610657692,
+            "g": 0.1137254610657692,
+            "b": 0.1137254610657692,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.15864185988903046,
+            "g": 0.187811478972435,
+            "b": 0.21698111295700073,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedWear",
+          "wearLevel": 5
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77559,
+          "roles": []
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 4,
+          "textColor": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "SerialNumber",
+          "length": 12,
+          "suffix": 0
+        }
+      ]
+    },
+    "0": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 1,
+          "armoryLevel": 0,
+          "adminLevel": 0,
+          "color": {
+            "r": 0.1137254610657692,
+            "g": 0.1137254610657692,
+            "b": 0.1137254610657692,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.8313725590705872,
+            "g": 0.7411764860153198,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedWear",
+          "wearLevel": 4
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": null,
+          "roles": []
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 1,
+          "textColor": {
+            "r": 0.0784313753247261,
+            "g": 0.0784313753247261,
+            "b": 0.0784313753247261,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "11": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 3,
+          "armoryLevel": 3,
+          "adminLevel": 3,
+          "color": {
+            "r": 0.14150938391685486,
+            "g": 0.14150938391685486,
+            "b": 0.14150938391685486,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "7": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedRank",
+          "mesh": {
+            "m_FileID": 0,
+            "m_PathID": 2574
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.44811320304870605,
+            "g": 0.6149627566337585,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 2,
+          "armoryLevel": 2,
+          "adminLevel": 2,
+          "color": {
+            "r": 0.7843137383460999,
+            "g": 0.6509804129600525,
+            "b": 0.18039211630821228,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77561,
+          "roles": [
+            [
+              [
+                4
+              ],
+              77563
+            ],
+            [
+              [
+                11
+              ],
+              77562
+            ]
+          ]
+        },
+        {
+          "kind": "SerialNumber",
+          "length": 9,
+          "suffix": 2
+        }
+      ]
+    },
+    "5": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedRank",
+          "mesh": {
+            "m_FileID": 0,
+            "m_PathID": 2403
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.7216981053352356,
+            "g": 0.9288559556007385,
+            "b": 1.0,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 2,
+          "armoryLevel": 2,
+          "adminLevel": 1,
+          "color": {
+            "r": 0.7843137383460999,
+            "g": 0.6509804129600525,
+            "b": 0.18039211630821228,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77561,
+          "roles": []
+        },
+        {
+          "kind": "SerialNumber",
+          "length": 9,
+          "suffix": 2
+        }
+      ]
+    },
+    "2": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 2,
+          "armoryLevel": 0,
+          "adminLevel": 1,
+          "color": {
+            "r": 0.1137254610657692,
+            "g": 0.1137254610657692,
+            "b": 0.1137254610657692,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.9333333373069763,
+            "g": 0.5254902243614197,
+            "b": 0.12941177189350128,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedWear",
+          "wearLevel": 2
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77556,
+          "roles": []
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 2,
+          "textColor": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "1": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 2,
+          "armoryLevel": 0,
+          "adminLevel": 0,
+          "color": {
+            "r": 0.1137254610657692,
+            "g": 0.1137254610657692,
+            "b": 0.1137254610657692,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 1.0,
+            "g": 0.9450980424880981,
+            "b": 0.6196078658103943,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedWear",
+          "wearLevel": 3
+        },
+        {
+          "kind": "Nametag",
+          "people": 77560,
+          "machine": 77558,
+          "fallback": 77556,
+          "roles": []
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 0,
+          "textColor": {
+            "r": 0.0784313753247261,
+            "g": 0.0784313753247261,
+            "b": 0.0784313753247261,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "3": {
+      "custom": false,
+      "details": [
+        {
+          "kind": "PredefinedPerms",
+          "containmentLevel": 1,
+          "armoryLevel": 0,
+          "adminLevel": 1,
+          "color": {
+            "r": 0.14150938391685486,
+            "g": 0.14150938391685486,
+            "b": 0.14150938391685486,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "PredefinedTint",
+          "color": {
+            "r": 0.0,
+            "g": 0.5137255191802979,
+            "b": 0.5764706134796143,
+            "a": 1.0
+          }
+        },
+        {
+          "kind": "TranslatedLabel",
+          "translation": 5,
+          "textColor": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          }
+        }
+      ]
+    },
+    "61": {
+      "custom": false,
+      "details": []
+    }
+  }
+}

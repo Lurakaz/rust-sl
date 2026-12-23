@@ -1,0 +1,91 @@
+{
+  "unityVersion": "6000.4.11f1",
+  "scene": "Assets/_Scenes/Loader.unity",
+  "class": "CustomNetworkManager",
+  "file": "level1",
+  "pathId": 516,
+  "gameObjectPathId": 6,
+  "enabled": true,
+  "dontDestroyOnLoad": true,
+  "runInBackground": true,
+  "autoStartServerBuild": false,
+  "autoConnectClientBuild": false,
+  "sendRate": 60,
+  "offlineScene": "",
+  "onlineScene": "Assets/_Scenes/Facility.unity",
+  "transport": {
+    "class": "CustomLiteNetLib4MirrorTransport",
+    "file": "level1",
+    "pathId": 714,
+    "gameObjectPathId": 6,
+    "enabled": true,
+    "clientAddress": "127.0.0.1",
+    "serverIPv4BindAddress": "0.0.0.0",
+    "serverIPv6BindAddress": "::",
+    "port": 7777,
+    "useUpnP": true,
+    "maxConnections": 20,
+    "ipv6Enabled": true,
+    "channels": [
+      2,
+      4,
+      1,
+      3,
+      0,
+      2
+    ],
+    "authCode": "",
+    "updateTime": 5,
+    "pingInterval": 1000,
+    "disconnectTimeout": 5000,
+    "reconnectDelay": 1200,
+    "maxConnectAttempts": 22,
+    "useNativeSockets": false,
+    "simulatePacketLoss": false,
+    "simulationPacketLossChance": 10,
+    "simulateLatency": false,
+    "simulationMinLatency": 30,
+    "simulationMaxLatency": 100,
+    "onClientSocketError": {
+      "m_PersistentCalls": {
+        "m_Calls": []
+      }
+    },
+    "onServerSocketError": {
+      "m_PersistentCalls": {
+        "m_Calls": []
+      }
+    }
+  },
+  "networkAddress": "localhost",
+  "maxConnections": 20,
+  "disconnectInactiveConnections": false,
+  "disconnectInactiveTimeout": 60.0,
+  "authenticator": {
+    "m_FileID": 0,
+    "m_PathID": 0
+  },
+  "playerPrefab": {
+    "file": "resources.assets",
+    "pathId": 6898,
+    "name": "Player",
+    "assetId": 3816198336
+  },
+  "autoCreatePlayer": true,
+  "playerSpawnMethod": 1,
+  "spawnPrefabs": [],
+  "snapshotSettings": {
+    "bufferTimeMultiplier": 2.0,
+    "bufferLimit": 32,
+    "catchupNegativeThreshold": -1.0,
+    "catchupPositiveThreshold": 1.0,
+    "catchupSpeed": 0.019999999552965164,
+    "slowdownSpeed": 0.03999999910593033,
+    "driftEmaDuration": 1,
+    "dynamicAdjustment": true,
+    "dynamicAdjustmentTolerance": 1.0,
+    "deliveryTimeEmaDuration": 2
+  },
+  "connectionQualityInterval": 3.0,
+  "timeInterpolationGui": false
+}
