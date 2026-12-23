@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/trypr0x/rust-sl/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/trypr0x/rust-sl?style=flat-square&color=E8622C"></a>
-  <a href="https://github.com/trypr0x/rust-sl/actions/workflows/release.yml"><img alt="Release build" src="https://img.shields.io/github/actions/workflow/status/trypr0x/rust-sl/release.yml?style=flat-square&label=build"></a>
+  <a href="https://github.com/rustsl-labs/rust-sl/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/rustsl-labs/rust-sl?style=flat-square&color=E8622C"></a>
+  <a href="https://github.com/rustsl-labs/rust-sl/actions/workflows/release.yml"><img alt="Release build" src="https://img.shields.io/github/actions/workflow/status/rustsl-labs/rust-sl/release.yml?style=flat-square&label=build"></a>
   <a href="LICENSE"><img alt="License: CC BY-NC-SA 4.0" src="https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-2B2F36?style=flat-square"></a>
   <img alt="SCP:SL 15.0" src="https://img.shields.io/badge/SCP%3ASL-15.0-2B2F36?style=flat-square">
   <img alt="Made in Brazil" src="https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009C3B?style=flat-square&labelColor=FFDF00">
@@ -43,7 +43,7 @@ in under a second. [Full benchmark →](#performance)
 You need a local install of the **SCP: Secret Laboratory Dedicated Server** from Steam (app
 `996560`). rust-sl reads its `ConfigTemplates` and is a drop-in replacement for its executable.
 
-1. Download the archive for your platform from the [latest release](https://github.com/trypr0x/rust-sl/releases/latest).
+1. Download the archive for your platform from the [latest release](https://github.com/rustsl-labs/rust-sl/releases/latest).
 2. Run it from inside the dedicated server folder, with the same arguments as the original:
 
 ```sh
@@ -230,7 +230,7 @@ The file formats are described in [`data/README.md`](data/README.md).
 - **Holiday content** follows the original holiday checks and is off in the stock 15.0 build.
   It has only been exercised by automated tests.
 
-Found a difference from the official server? Please [open an issue](https://github.com/trypr0x/rust-sl/issues)
+Found a difference from the official server? Please [open an issue](https://github.com/rustsl-labs/rust-sl/issues)
 with the steps to reproduce it.
 
 ## License
