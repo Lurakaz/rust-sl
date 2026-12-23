@@ -19,10 +19,10 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            exe: sl-server.exe
+            ext: .exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            exe: sl-server
+            ext: ""
     steps:
       - uses: actions/checkout@v4
 
@@ -35,14 +35,17 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --locked -p sl-server --target ${{ matrix.target }}
+        run: cargo build --release --locked -p sl-server -p sl-overseer --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
         run: |
           name="sl-server-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" README.md LICENSE "$name/"
+          for bin in sl-server overseer; do
+            cp "target/${{ matrix.target }}/release/$bin${{ matrix.ext }}" "$name/"
+          done
+          cp README.md LICENSE "$name/"
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "$name.zip" "$name" > /dev/null
           else

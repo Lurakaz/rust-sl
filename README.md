@@ -56,11 +56,25 @@ cd "<SCP Secret Laboratory Dedicated Server>"
 | `-port<N>` | UDP port (required) |
 | `-appdatapath <dir>` | data folder, instead of `%AppData%/SCP Secret Laboratory` |
 | `-configpath <dir>` | configuration folder |
-| `-console<port>` | attach to the LocalAdmin console (colored output, status codes, commands) |
-| `-id<pid>` | exit when that process (LocalAdmin) exits |
-| `-heartbeat` | send LocalAdmin a heartbeat every 5 seconds |
+| `-console<port>` | attach to the console of `overseer` or LocalAdmin (colored output, status codes, commands) |
+| `-id<pid>` | exit when that process (the launcher) exits |
+| `-heartbeat` | send the launcher a heartbeat every 5 seconds |
 | `-disableconfigvalidation` | skip validating configs against the templates |
 | `-txbuffer` / `-rxbuffer` | socket buffer sizes |
+
+### Overseer
+
+Release archives also ship `overseer`, a launcher that takes the place of the original LocalAdmin. It
+starts `sl-server`, shows its console in color, forwards the commands you type, writes a log to
+`OverseerLogs/`, and restarts the server if it crashes, stops responding or asks for a
+restart. `quit` stops the server and exits.
+
+```sh
+cd "<SCP Secret Laboratory Dedicated Server>"
+/path/to/overseer 7777
+```
+
+Run `overseer --help` for the options. Arguments after `--` go to `sl-server` unchanged.
 
 Logging goes through `tracing`. For example, `RUST_LOG=info,fpc=debug` also logs why position
 updates were rejected or corrected.
