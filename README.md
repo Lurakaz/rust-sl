@@ -220,6 +220,8 @@ The file formats are described in [`data/README.md`](data/README.md).
 
 ## Known limitations
 
+- **Plugin support is not available yet.** There is no plugin API, so LabAPI and EXILED plugins
+  can't be loaded.
 - **No public server list.** The public source does not include public server list
   registration or verification, and `!verify` and the other `!` central commands answer that the
   feature isn't included. It stays out until Northwood approves it.
