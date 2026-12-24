@@ -1,6 +1,6 @@
 [package]
 name = "sl-auth"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "SCP:SL preauthentication and central-server key handling"

@@ -597,7 +597,7 @@ impl World {
         };
         let m = self.movement.motors.get_mut(&id).unwrap();
         (m.reported.waypoint, m.reported.relative) = (waypoint, relative);
-        (m.has_report, m.fresh) = (true, true);
+        m.has_report = true;
         self.set_dummy_look(id, pitch, yaw);
     }
     /// FpcJumpController dummy action: ForceJump(JumpSpeed).

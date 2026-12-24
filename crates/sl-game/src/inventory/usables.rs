@@ -1,5 +1,6 @@
 //! UsableItemsController with the consumables (Medkit, Painkillers, Adrenaline,
 //! SCP-500, SCP-207, Anti-SCP-207, SCP-1853, SCP-021-J) and SCP-268.
+use crate::HashMap;
 use crate::blockers::blocked::{ITEM_CONSUMPTION, ITEM_PRIMARY_ACTION, ITEM_USAGE};
 use super::effects::index::*;
 use super::{template, ItemType, World, INVENTORY};
@@ -11,7 +12,6 @@ use crate::{
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::HashMap;
 
 /// UsableItem.TryGetSoundEmissionRange while in use.
 const USABLE_SOUND_RANGE: f32 = 15.;

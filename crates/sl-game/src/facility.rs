@@ -539,7 +539,7 @@ async fn scene_precedes_host_and_round_starts_for_ready_clients() {
         initial.iter().any(|r| r.role == RoleTypeId::Scp173),
         "{initial:?}"
     );
-    let after_start = stream().0;
+    let after_start = stream().state();
     let index = initial
         .iter()
         .position(|r| r.role == RoleTypeId::ClassD)
@@ -552,7 +552,7 @@ async fn scene_precedes_host_and_round_starts_for_ready_clients() {
         supplied.point.relative
     );
     // Cached grid, still consumes group, room and yaw.
-    let after_supplied = stream().0;
+    let after_supplied = stream().state();
     assert_eq!(
         (after_start, after_supplied),
         ([960138485, 1043665695, 1161300886, 3278732589], [3278732589, 786242705, 3102105534, 1023907727])

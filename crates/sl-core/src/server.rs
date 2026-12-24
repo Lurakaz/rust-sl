@@ -66,13 +66,13 @@ pub struct ServerConfig {
     /// LiteNetLib4MirrorTransport endpoint for SrvCfgCommand.
     pub bind_address: SocketAddr,
     /// `NetworkServer.tickRate` (= `sendRate`).
-    // TODO: extrair do asset Unity (NetworkManager.sendRate do prefab; padrão Mirror 60)
+    /// data/network_manager.json has sendRate 60.
     pub tick_rate: u32,
     /// `NetworkServer.maxConnections` (`CustomNetworkManager.MaxPlayers`).
     pub max_connections: usize,
     /// LiteNetLib peer MTU (`Host.FirstPeer.Mtu`).
     pub mtu: usize,
-    // TODO: extrair do asset Unity (NetworkManager.disconnectInactiveConnections/Timeout; padrões Mirror)
+    /// `NetworkManager.disconnectInactiveConnections`, off in data/network_manager.json.
     pub disconnect_inactive_connections: bool,
     pub disconnect_inactive_timeout: f32,
     /// `NetworkManager.onlineScene` (level1: `Assets/_Scenes/Facility.unity`).
@@ -96,6 +96,14 @@ impl Default for ServerConfig {
 /// Caps for batches buffered while `isLoadingScene` (C# buffers without limit).
 const MAX_PENDING_BATCHES: usize = 4096;
 const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
+
+/// `NetworkIdentitySerialization`: the packed state of an object that changed this frame.
+struct Change {
+    net_id: u32,
+    owner: Option<ConnId>,
+    to_owner: Option<Vec<u8>>,
+    to_observers: Option<Vec<u8>>,
+}
 
 struct PendingBatch {
     data: Vec<u8>,
@@ -1085,50 +1093,72 @@ impl Server {
         }
     }
 
+    /// `NetworkServer.Broadcast`. Every connection gets the same bytes of an object,
+    /// so the changed ones are serialized and packed once, before the connections.
     fn broadcast<E: EntityStore + ?Sized>(&mut self, store: &mut E) {
-        for id in self.connection_ids() {
+        let mut ready = Vec::new();
+        let ids = self.connection_ids();
+        for &id in &ids {
             let Some(c) = self.connections.get(&id) else { continue };
             if self.cfg.disconnect_inactive_connections && !c.is_alive(self.now, self.cfg.disconnect_inactive_timeout) {
                 warn!("Disconnecting connection({id}) for inactivity!");
                 self.disconnect(id);
-                continue;
+            } else if c.is_ready {
+                ready.push(id);
             }
-            if c.is_ready {
+        }
+        let changes = self.serialize_changes(&ready, store);
+        for id in ids {
+            if ready.binary_search(&id).is_ok() {
                 self.send(id, &TimeSnapshotMessage, UNRELIABLE);
-                self.broadcast_to_connection(id, store);
+                self.broadcast_to_connection(id, &changes);
             }
             self.update_connection(id);
         }
     }
 
-    /// `NetworkServer.BroadcastToConnection`.
-    fn broadcast_to_connection<E: EntityStore + ?Sized>(&mut self, conn: ConnId, store: &mut E) {
-        let Some(c) = self.connections.get(&conn) else { return };
-        let observing: Vec<u32> = c.observing.iter().copied().collect();
-        let (frame, now) = (self.frame, self.now);
-        for net_id in observing {
-            let Some(identity) = self.spawned.get_mut(&net_id) else {
-                warn!("Found 'null' entry in observing list for connectionId={conn}. Please call NetworkServer.Destroy to destroy networked objects. Don't use GameObject.Destroy.");
-                continue;
-            };
-            if identity.cache.frame != frame {
-                let mut owner = std::mem::take(&mut identity.cache.owner);
-                let mut obs = std::mem::take(&mut identity.cache.observers);
-                owner.reset();
-                obs.reset();
-                serialize_server(identity, false, now, store, &mut owner, &mut obs);
-                identity.cache.owner = owner;
-                identity.cache.observers = obs;
-                identity.cache.frame = frame;
-            }
-            let w = if identity.owner == Some(conn) { &identity.cache.owner } else { &identity.cache.observers };
-            if w.position() == 0 {
+    /// The state messages of the changed objects that a ready connection observes, by net id.
+    fn serialize_changes<E: EntityStore + ?Sized>(&mut self, ready: &[ConnId], store: &mut E) -> Vec<Change> {
+        let now = self.now;
+        let (mut owner_w, mut obs_w) = (NetworkWriter::new(), NetworkWriter::new());
+        let mut written = Vec::new();
+        for identity in self.spawned.values_mut() {
+            if !identity.observers.iter().any(|o| ready.binary_search(o).is_ok()) {
                 continue;
             }
-            let payload = w.as_slice().to_vec();
+            owner_w.reset();
+            obs_w.reset();
+            serialize_server(identity, false, now, store, &mut owner_w, &mut obs_w);
+            if owner_w.position() + obs_w.position() != 0 {
+                let of = |w: &NetworkWriter| w.as_slice().to_vec();
+                written.push((identity.net_id, identity.owner, of(&owner_w), of(&obs_w)));
+            }
+        }
+        let pack = |net_id, payload: Vec<u8>| {
             let msg = EntityStateMessage { net_id, payload: Some(&payload) };
-            if let Some(bytes) = self.pack(&msg, RELIABLE) {
-                self.send_bytes(conn, &bytes, RELIABLE);
+            if payload.is_empty() { None } else { self.pack(&msg, RELIABLE) }
+        };
+        written
+            .into_iter()
+            .map(|(net_id, owner, to_owner, to_observers)| Change {
+                net_id,
+                owner,
+                to_owner: owner.and_then(|_| pack(net_id, to_owner)),
+                to_observers: pack(net_id, to_observers),
+            })
+            .collect()
+    }
+
+    /// `NetworkServer.BroadcastToConnection`.
+    fn broadcast_to_connection(&mut self, conn: ConnId, changes: &[Change]) {
+        let now = self.now;
+        for change in changes {
+            let bytes = if change.owner == Some(conn) { &change.to_owner } else { &change.to_observers };
+            let Some(bytes) = bytes else { continue };
+            if self.connections.get(&conn).is_some_and(|c| c.observing.contains(&change.net_id)) {
+                if let Some(b) = self.outgoing(conn, RELIABLE) {
+                    b.add_message(bytes, now);
+                }
             }
         }
     }
@@ -1229,6 +1259,79 @@ mod tests {
         assert_eq!(max_packet_size(DeliveryMethod::Unreliable, 1024), 1023);
         assert_eq!(max_packet_size(DeliveryMethod::Sequenced, 1024), 1020);
         assert_eq!(max_packet_size(DeliveryMethod::ReliableOrdered, 1024), 65535 * 1018);
+    }
+
+    #[derive(Default)]
+    struct Store(std::collections::BTreeSet<(u32, usize)>);
+    impl EntityStore for Store {
+        fn has_changes(&self, net_id: u32, component: usize) -> bool {
+            self.0.contains(&(net_id, component))
+        }
+        fn serialize(&mut self, _: u32, component: usize, w: &mut NetworkWriter, _: bool) -> sl_mirror::Result<()> {
+            w.write_u8(component as u8 + 7);
+            Ok(())
+        }
+        fn clear_changes(&mut self, net_id: u32, component: usize) {
+            self.0.remove(&(net_id, component));
+        }
+        fn deserialize_client(&mut self, _: u32, _: usize, _: &mut NetworkReader<'_>) -> sl_mirror::Result<()> {
+            Ok(())
+        }
+        fn mark_dirty(&mut self, net_id: u32, component: usize) {
+            self.0.insert((net_id, component));
+        }
+    }
+    impl App for Store {}
+
+    #[tokio::test]
+    async fn changes_reach_the_owner_and_the_other_observers() {
+        let config = sl_netlib::NetConfig { port: 0, bind_v4: std::net::Ipv4Addr::LOCALHOST, bind_v6: None, ..Default::default() };
+        let (net, _events) = sl_netlib::NetManager::start(config).await.unwrap();
+        let (mut srv, mut store) = (Server::new(net, Default::default()), Store::default());
+        for peer in 0..3 {
+            srv.on_transport_connected(peer, "127.0.0.1:2222".parse().unwrap(), &mut store);
+        }
+        let (owner, other, loading) = (1, 2, 3);
+        srv.set_client_ready(owner, &mut store);
+        srv.set_client_ready(other, &mut store);
+        let shared = crate::identity::ComponentMeta::default();
+        let private = crate::identity::ComponentMeta { owner_only: true, ..shared };
+        let player = srv.spawn(Identity::new(1, 0, vec![shared, private]), Some(owner), &mut store);
+        let door = srv.spawn(Identity::new(2, 0, vec![shared]), None, &mut store);
+        let mut hidden = Identity::new(3, 0, vec![shared]);
+        hidden.visibility = Visibility::ForceHidden;
+        let hidden = srv.spawn(hidden, None, &mut store);
+        let sent = |srv: &mut Server, store: &mut Store| {
+            for c in srv.connections.values_mut() {
+                while c.batches[0].as_mut().is_some_and(|b| b.next_batch().is_some()) {}
+            }
+            let changes = srv.serialize_changes(&[owner, other], store);
+            [owner, other, loading].map(|conn| {
+                srv.broadcast_to_connection(conn, &changes);
+                let batches = srv.connections.get_mut(&conn).unwrap().batches[0].as_mut();
+                // A batch starts with its timestamp, and each message with its size.
+                batches.and_then(|b| b.next_batch()).map(|b| b[8..].to_vec())
+            })
+        };
+        let state = |net_id, payload: &[u8]| {
+            let mut w = NetworkWriter::new();
+            EntityStateMessage { net_id, payload: Some(payload) }.pack(&mut w).unwrap();
+            let mut framed = NetworkWriter::new();
+            compress_var_uint(&mut framed, w.position() as u64);
+            framed.write_bytes(w.as_slice());
+            framed.into_vec()
+        };
+
+        assert_eq!(sent(&mut srv, &mut store), [None, None, None]);
+        store.0.extend([(player, 0), (player, 1), (hidden, 0)]);
+        let expected = [Some(state(player, &[3, 1, 7, 1, 8])), Some(state(player, &[1, 1, 7])), None];
+        assert_eq!(sent(&mut srv, &mut store), expected);
+        // Nobody sees the hidden one, so it still has to change for its first observer.
+        assert_eq!(store.0.iter().copied().collect::<Vec<_>>(), [(hidden, 0)]);
+
+        store.0.extend([(player, 1), (door, 0)]);
+        let both = [state(player, &[2, 1, 8]), state(door, &[1, 1, 7])].concat();
+        assert_eq!(sent(&mut srv, &mut store), [Some(both), Some(state(door, &[1, 1, 7])), None]);
     }
 
     #[test]

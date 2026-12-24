@@ -1,10 +1,11 @@
 //! Firearm inventory instances and the template databases shared by all serials.
+use crate::HashMap;
 use super::{template, AddReason, ItemType, World, AUTOSYNC};
 use crate::movement::ballistics::{ImpactSettings, Pattern};
 use serde::Deserialize;
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 mod action;
 mod animator;

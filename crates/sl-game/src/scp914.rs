@@ -1,4 +1,5 @@
 //! Scp914Controller, Scp914Upgrader and the Scp914.Processors recipes.
+use crate::HashMap;
 use crate::{
     inventory::{
         pickups::{Extra, Info},
@@ -12,7 +13,7 @@ use rapier3d::prelude::{Point, Vector};
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::rpc::function_hash;
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 const PLAY_SOUND: &str = "System.Void Scp914.Scp914Controller::RpcPlaySound(System.Byte)";
 /// Scp914InteractCode.

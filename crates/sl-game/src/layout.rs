@@ -1,4 +1,5 @@
 //! SeedSynchronizer, AtlasZoneGenerator and RoomRoleSpawnpoint.
+use crate::HashMap;
 use crate::unity_random::UnityRandom;
 use crate::{
     roles::{RoleTypeId, SpawnPoint},
@@ -8,7 +9,7 @@ use crate::{
 use serde::Deserialize;
 use sl_core::{ComponentMeta, Identity, Server};
 use sl_mirror::{NetworkWriter, Result};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 pub(crate) mod cameras;
 mod connectors;
@@ -218,10 +219,17 @@ struct Part {
     log: Option<[f32; 2]>,
     /// Snowpile _regenerate and _regenerationDuration.
     snow: Option<(bool, f32)>,
+    mice: Option<crate::mouse::Mice>,
     /// Trigger box of a BarbedWireHazard or MetalGateHazard: center, rotation, half size.
     trigger: Option<(Vec3, [f32; 4], Vec3)>,
 }
 impl Part {
+    /// transform.position of a component with an extracted `pose`, which is
+    /// relative to the room even when nested identities hold the component.
+    fn world(&self, spawn: &Spawn) -> Vec3 {
+        let local = self.pose.expect("component transform").0;
+        (spawn.room_pose * rapier3d::prelude::Point::from(local)).coords.into()
+    }
     /// Snowpile._remainingUses, after the pose set by ServerUpdate.
     fn snow_uses(&self) -> i32 {
         self.initial[28..].try_into().map_or(0, i32::from_le_bytes)
@@ -251,6 +259,12 @@ struct Bounds {
 fn tables() -> &'static Tables {
     static DATA: OnceLock<Tables> = OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("../../../data/layout.json")).unwrap())
+}
+
+#[cfg(test)]
+pub(crate) fn mice() -> &'static crate::mouse::Mice {
+    let parts = tables().rooms.values().flat_map(|r| &r.objects).flat_map(|o| &o.parts);
+    parts.filter_map(|p| p.mice.as_ref()).next().unwrap()
 }
 
 // Mono's seeded System.Random. Even Next(1) consumes a sample.
@@ -307,7 +321,7 @@ struct SpawnGrid {
     variance: f32,
 }
 impl SpawnGrid {
-    fn new(b: &Bounds, room: &Placed, rng: &mut UnityRandom) -> Self {
+    fn new(b: &Bounds, room: &Placed, rng: &mut UnityRandom<impl crate::unity_random::Source>) -> Self {
         let center = room.world(b.point);
         let [w, l] = b.size;
         let [nx, nz] = b.grid;
@@ -334,7 +348,7 @@ impl SpawnGrid {
             variance: b.variance,
         }
     }
-    fn sample(&mut self, rng: &mut UnityRandom) -> (Vec3, f32) {
+    fn sample(&mut self, rng: &mut UnityRandom<impl crate::unity_random::Source>) -> (Vec3, f32) {
         self.next = (self.next + 1) % self.positions.len();
         (
             self.positions[self.next],
@@ -462,7 +476,7 @@ impl Layout {
         Self::for_holiday(seed, Holiday::None)
     }
     fn for_holiday(seed: i32, holiday: Holiday) -> Self {
-        let mut registered = HashMap::new();
+        let mut registered = HashMap::default();
         let mut next = 1;
         let mut layout = Self::default();
         let mut rng = Random::new(seed);
@@ -513,7 +527,7 @@ impl Layout {
             for i in (1..cells.len()).rev() {
                 cells.swap(i, rng.index(i + 1));
             }
-            let mut previous = HashMap::<u32, Vec<(usize, usize)>>::new();
+            let mut previous = HashMap::<u32, Vec<(usize, usize)>>::default();
             for (x, z, glyph, mut yaw) in cells {
                 let mut candidates = Vec::new();
                 let mut total = 0.;
@@ -603,7 +617,7 @@ impl Layout {
         layout.register_cameras();
         layout
     }
-    fn spawn_grids(&self, role: RoleTypeId, rng: &mut UnityRandom) -> Option<Vec<Vec<SpawnGrid>>> {
+    fn spawn_grids(&self, role: RoleTypeId, rng: &mut UnityRandom<impl crate::unity_random::Source>) -> Option<Vec<Vec<SpawnGrid>>> {
         let mut matches = Vec::new();
         for b in tables().spawns.get(&(role as i8))? {
             let mut grids = Vec::new();
@@ -649,7 +663,7 @@ impl Layout {
     pub(crate) fn spawn_with(
         &mut self,
         role: RoleTypeId,
-        rng: &mut UnityRandom,
+        rng: &mut UnityRandom<impl crate::unity_random::Source>,
     ) -> Option<(Vec3, SpawnPoint)> {
         if !self.grids.contains_key(&role) {
             let grids = self.spawn_grids(role, rng)?;
@@ -680,14 +694,16 @@ impl Layout {
         if let Some(point) = self.relative_to_toy(position, yaw, lift.is_some()).or(lift) {
             return Some(point);
         }
-        let (index, anchor) =
-            self.waypoints
-                .iter()
-                .enumerate()
-                .rev()
-                .min_by(|(_, a), (_, b)| {
-                    distance2(**a, position).total_cmp(&distance2(**b, position))
-                })?;
+        // The last of the nearest ones.
+        let mut nearest = (f32::INFINITY, 0);
+        for (i, w) in self.waypoints.iter().enumerate() {
+            let distance = distance2(*w, position);
+            if distance <= nearest.0 {
+                nearest = (distance, i);
+            }
+        }
+        let index = nearest.1;
+        let anchor = self.waypoints.get(index)?;
         Some(SpawnPoint {
             waypoint: u8::try_from(index + 32).ok()?,
             relative: std::array::from_fn(|axis| position[axis] - anchor[axis]),
@@ -841,6 +857,10 @@ impl Layout {
     pub(crate) fn room_name(&self, index: usize) -> u8 {
         self.rooms[index].room.name
     }
+    #[cfg(test)]
+    pub(crate) fn room_key(&self, index: usize) -> u32 {
+        self.rooms[index].key
+    }
     /// RoomIdentifier.Zone.
     pub(crate) fn zone_of(&self, index: usize) -> u8 {
         self.rooms[index].zone
@@ -914,17 +934,22 @@ struct Registration {
     /// for a door that nested identities list twice.
     door: u8,
     door_ids: HashMap<doors::ObjectKey, u8>,
-    phones: HashMap<&'static str, (usize, usize)>,
+    /// The world positions of the LandlinePhones that share a prefab name, in
+    /// Start order. A phone that nested identities list twice counts once.
+    phones: HashMap<&'static str, Vec<Vec3>>,
 }
 impl Registration {
     fn new(stream: &[Spawn]) -> Self {
         let mut r = Self::default();
-        for phone in stream
-            .iter()
-            .flat_map(|s| &s.template.parts)
-            .filter_map(|p| p.phone.as_deref())
-        {
-            r.phones.entry(phone).or_default().0 += 1;
+        for spawn in stream {
+            for part in &spawn.template.parts {
+                let Some(name) = part.phone.as_deref() else { continue };
+                let position = part.world(spawn);
+                let known = r.phones.entry(name).or_default();
+                if !known.iter().any(|&p| crate::landline::same_phone(p, position)) {
+                    known.push(position);
+                }
+            }
         }
         r
     }
@@ -955,6 +980,9 @@ impl Registration {
         }
         if part.kind == "HelicopterSequenceAnimator" {
             return Component::new(helicopter::Animator::default());
+        }
+        if part.kind == "SqueakSpawner" {
+            return Component::new(crate::state::SqueakSpawner::default());
         }
         if part.kind == "EscapeBarrier" {
             return Component::new(surface::Barrier::default());
@@ -990,19 +1018,20 @@ impl Registration {
             }
         }
         if let Some(phone) = &part.phone {
-            let (count, index) = self.phones.get_mut(phone.as_str()).unwrap();
+            let known = &self.phones[phone.as_str()];
             let mut name = phone.clone();
-            if *count > 1 {
+            if known.len() > 1 {
+                let position = part.world(spawn);
+                let index = known.iter().position(|&p| crate::landline::same_phone(p, position)).unwrap();
                 let codes="ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL INDIA JULIETT KILO LIMA MIKE NOVEMBER OSCAR PAPA QUEBEC ROMEO SIERRA TANGO UNIFORM VICTOR WHISKEY XRAY YANKEE ZULU";
                 name.push(' ');
                 name.push_str(
                     &codes
                         .split_whitespace()
-                        .nth(*index)
+                        .nth(index)
                         .map(str::to_owned)
                         .unwrap_or_else(|| index.to_string()),
                 );
-                *index += 1;
             }
             return Component::new(crate::landline::PhoneView::new(name));
         }
@@ -1092,7 +1121,7 @@ impl World {
                 "EnvironmentalAlarmSync" => self.bind_alarm(net_id, component, spawn.room_pose),
                 "Intercom" => self.intercom.component = Some((net_id, component)),
                 "LandlinePhone" => {
-                    self.landlines.register(net_id, component, spawn.world());
+                    self.landlines.register(net_id, component, part.world(spawn));
                 }
                 "AudioLog" => {
                     let world = |p| (spawn.room_pose * rapier3d::prelude::Point::from(p)).coords.into();
@@ -1123,6 +1152,10 @@ impl World {
                     }
                 }
                 "Scp079Generator" | "EmergencyGenerator" => self.bind_generator(srv, net_id, component, part, spawn),
+                "SqueakSpawner" => {
+                    let mice = part.mice.as_ref().expect("SqueakSpawner mice");
+                    self.register_mice(net_id, component, &spawn.room_pose, mice);
+                }
                 "EscapeBarrier" => self.layout.surface.bind(net_id, component),
                 "Scp914Controller" => {
                     if let Some(data) = &part.scp914 {
@@ -1153,9 +1186,11 @@ impl World {
         self.landlines = Default::default();
         self.audio_logs.clear();
         self.snowpiles.clear();
+        self.mouse = None;
         self.scp914 = None;
         self.pocket.teleports.clear();
         self.hazards.map = Default::default();
+        self.hazards.triggers = Default::default();
         self.clear_scp330_bowls();
         let mut registration = Registration::new(&stream);
         registration.door = self.doors.clock;
@@ -1263,14 +1298,14 @@ fn registration_streams() {
         assert_eq!(
             ids[..embedded]
                 .iter()
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<crate::HashSet<_>>()
                 .len(),
             embedded - collisions
         );
         let mut registration = Registration::new(&layout.stream);
         // DoorId counts DoorVariant.Awake calls. A checkpoint sub-door is
         // listed by the checkpoint identity and by its own, but awakes once.
-        let mut objects = HashMap::new();
+        let mut objects = HashMap::default();
         let mut views = 0;
         for (spawn, part) in layout
             .stream

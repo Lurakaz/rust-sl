@@ -1,5 +1,6 @@
 //! SCP-106's pocket dimension: PocketCorroding, Corroding, PocketDimensionTeleport,
 //! PocketDimensionGenerator, Scp106PocketExitFinder and Scp106PocketItemManager.
+use crate::{HashMap, HashSet};
 use crate::{
     damage::{translations, DamageHandler, Footprint, KILL},
     layout::{doors::Kind, geometry},
@@ -9,7 +10,6 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::{HashMap, HashSet};
 
 type Vec3 = [f32; 3];
 
@@ -87,14 +87,14 @@ impl Default for Pocket {
         Self {
             teleports: Vec::new(),
             debug: false,
-            pocket: HashMap::new(),
-            capture: HashMap::new(),
-            capture_override: HashMap::new(),
-            corroding: HashMap::new(),
-            attackers: HashMap::new(),
-            inside: HashSet::new(),
-            items: HashMap::new(),
-            active: HashMap::new(),
+            pocket: HashMap::default(),
+            capture: HashMap::default(),
+            capture_override: HashMap::default(),
+            corroding: HashMap::default(),
+            attackers: HashMap::default(),
+            inside: HashSet::default(),
+            items: HashMap::default(),
+            active: HashMap::default(),
             valid: [[0.; 3]; 64],
         }
     }
@@ -108,7 +108,7 @@ fn sqr(a: Vec3, b: Vec3) -> f32 {
 fn touches(center: Vec3, mut position: Vec3, (height, radius, offset): (f32, f32, f32)) -> bool {
     position[1] -= offset;
     let half = (height - radius).max(0.);
-    let y = center[1].clamp(position[1] - half, position[1] + half);
+    let y = crate::clamp(center[1], position[1] - half, position[1] + half);
     sqr(center, [position[0], y, position[2]]) < (TRIGGER_RADIUS + radius).powi(2)
 }
 
@@ -457,7 +457,6 @@ impl World {
         if rng.value() > 0.5 {
             dir = dir.map(|v| -v);
         }
-        drop(rng);
         self.safe_position_towards(id, position, dir, range)
     }
 
@@ -470,7 +469,6 @@ impl World {
         let dir = [dir[0] * c + dir[2] * s, dir[1], -dir[0] * s + dir[2] * c];
         let Some((half, radius, offset)) = self.hub_body(id) else { return position };
         let distance = radius + (range - radius) * rng.value();
-        drop(rng);
         let start = [position[0], position[1] - offset + 0.25 + radius, position[2]];
         let at = |d: f32| std::array::from_fn::<f32, 3, _>(|i| start[i] + dir[i] * d);
         let motion = rapier3d::prelude::Vector::from(dir) * (distance + radius);

@@ -1,17 +1,47 @@
 //! KeycardDetailSynchronizer. The first item or pickup for a serial owns its
 //! details for the round, including after it is dropped or changes hands.
-use super::{AddReason, ItemType, World};
+//!
+//! KeycardItem's commands and RPCs: inspecting, and the Chaos card's snake.
+use crate::HashMap;
+use super::{firearms::autosync, snake::Snakes, AddReason, ItemType, World};
 use crate::{
-    layout::doors::permissions::keycard_levels,
+    layout::doors::permissions::{keycard_levels, Callback, Requester},
     state::{NicknameSync, PlayerAuthenticationManager},
 };
 use rand::seq::SliceRandom;
 use serde::Deserialize;
 use sl_core::{ConnId, Server, RELIABLE};
-use sl_mirror::{message_id, NetworkWriter};
-use std::{collections::HashMap, sync::OnceLock};
+use sl_mirror::{message_id, NetworkReader, NetworkWriter};
+use std::{
+    collections::BTreeMap,
+    sync::OnceLock,
+};
 
 const MESSAGE: &str = "InventorySystem.Items.Keycards.KeycardDetailSynchronizer+DetailsSyncMsg";
+
+/// KeycardItem.MsgType.
+mod msg {
+    pub const CUSTOM: u8 = 0;
+    pub const USED: u8 = 1;
+    pub const INSPECT: u8 = 2;
+    pub const FULL_RESYNC: u8 = 3;
+}
+/// ChaosKeycardItem.ChaosMsgType.
+mod chaos {
+    pub const SNAKE_SYNC: u8 = 0;
+    pub const FULL_SYNC: u8 = 1;
+    pub const MOVEMENT: u8 = 2;
+    pub const USE_DETAILS: u8 = 3;
+}
+
+/// KeycardItem and its subclasses.
+pub(crate) fn is_keycard(kind: ItemType) -> bool {
+    super::template(kind).is_some_and(|t| t.cls.ends_with("KeycardItem"))
+}
+/// KeycardItem._allowInspect: every prefab but the surface pass.
+fn allow_inspect(kind: ItemType) -> bool {
+    kind != ItemType::SurfaceAccessPass
+}
 
 #[derive(Deserialize)]
 struct Assets {
@@ -65,6 +95,10 @@ pub(super) struct Database {
     duplicates: HashMap<u64, u32>,
     words: HashMap<u32, (Vec<usize>, usize)>,
     custom: Custom,
+    /// KeycardItem.StartInspectTimes, kept by the host client of the server.
+    inspecting: BTreeMap<u16, f64>,
+    /// ChaosKeycardItem.SnakeSessions.
+    pub(super) snakes: Snakes,
 }
 #[derive(Default, Clone)]
 struct Custom {
@@ -121,6 +155,90 @@ impl World {
             srv.send_bytes(c, msg, RELIABLE);
         }
     }
+
+    /// KeycardItem.ServerOnNewPlayerConnected and the Chaos override. Every
+    /// card template sends the same inspections, so one of them is enough.
+    pub(crate) fn send_inspections(&self, srv: &mut Server, c: ConnId) {
+        let cards = &self.inventory.cards;
+        if !cards.inspecting.is_empty() {
+            let mut w = NetworkWriter::new();
+            for (&serial, &time) in &cards.inspecting {
+                w.write_u16(serial);
+                w.write_f64(time);
+            }
+            let message = autosync(0, ItemType::KeycardJanitor, msg::FULL_RESYNC, w.as_slice());
+            srv.send_bytes(c, message.as_slice(), RELIABLE);
+        }
+        let mut payload = vec![chaos::FULL_SYNC];
+        payload.extend(cards.snakes.full_sync());
+        let message = autosync(0, ItemType::KeycardChaosInsurgency, msg::CUSTOM, &payload);
+        srv.send_bytes(c, message.as_slice(), RELIABLE);
+    }
+
+    /// KeycardItem.WriteInspect to everyone, and what the host's
+    /// ClientProcessRpcTemplate makes of it.
+    pub(super) fn keycard_inspect(&mut self, srv: &mut Server, serial: u16, kind: ItemType, state: bool) {
+        let inspecting = &mut self.inventory.cards.inspecting;
+        if state && allow_inspect(kind) {
+            inspecting.insert(serial, srv.local_time());
+        } else {
+            inspecting.remove(&serial);
+        }
+        self.send_to_ready(srv, autosync(serial, kind, msg::INSPECT, &[state.into()]).as_slice());
+    }
+
+    /// KeycardItem.ServerProcessCmd.
+    pub(super) fn keycard_command(&mut self, srv: &mut Server, serial: u16, kind: ItemType, payload: &[u8]) {
+        match *payload {
+            [msg::CUSTOM, ref custom @ ..] if kind == ItemType::KeycardChaosInsurgency => {
+                self.chaos_command(srv, serial, custom);
+            }
+            [msg::INSPECT, state, ..]
+                if (state == 0 || !self.inventory.cards.inspecting.contains_key(&serial)) => {
+                    self.keycard_inspect(srv, serial, kind, state != 0);
+                }
+            _ => {}
+        }
+    }
+
+    /// ChaosKeycardItem.ServerProcessCustomCmd.
+    fn chaos_command(&mut self, srv: &mut Server, serial: u16, payload: &[u8]) {
+        match *payload {
+            [chaos::SNAKE_SYNC, ref message @ ..] => {
+                let Some(relayed) = self.inventory.cards.snakes.process(serial, &mut NetworkReader::new(message)) else {
+                    return;
+                };
+                let mut data = vec![chaos::SNAKE_SYNC];
+                data.extend(relayed);
+                self.send_to_ready(srv, autosync(serial, ItemType::KeycardChaosInsurgency, msg::CUSTOM, &data).as_slice());
+            }
+            [chaos::MOVEMENT, x, y, ..] => {
+                let data = [chaos::MOVEMENT, x, y];
+                self.send_to_ready(srv, autosync(serial, ItemType::KeycardChaosInsurgency, msg::CUSTOM, &data).as_slice());
+            }
+            _ => {}
+        }
+    }
+
+    /// KeycardItem.OnUsed and its overrides.
+    pub(crate) fn permission_used(&mut self, srv: &mut Server, callback: Callback, success: bool, requester: &Requester) {
+        let Some((kind, serial)) = callback else {
+            return;
+        };
+        self.animation_cue(crate::movement::bodies::Cue::Keycard(serial));
+        self.inventory.cards.inspecting.remove(&serial);
+        self.send_to_ready(srv, autosync(serial, kind, msg::USED, &[success.into()]).as_slice());
+        if kind == ItemType::KeycardChaosInsurgency {
+            let mut w = NetworkWriter::new();
+            w.write_u8(chaos::USE_DETAILS);
+            w.write_u16(requester.required);
+            w.write_string(Some(&requester.signature)).unwrap();
+            self.send_to_ready(srv, autosync(serial, kind, msg::CUSTOM, w.as_slice()).as_slice());
+        }
+        if success && kind == ItemType::SurfaceAccessPass {
+            self.single_use_card_used(serial);
+        }
+    }
     pub(super) fn process_card(
         &mut self,
         srv: &mut Server,
@@ -168,17 +286,9 @@ impl World {
                         .and_then(|n| self.current_role(n))
                         .map_or(-1, |r| r.role as i32);
                     let name = if let Some(n) = owner {
-                        self.get::<NicknameSync>(n, 3)
-                            .and_then(|s| {
-                                s.display
-                                    .0
-                                    .as_deref()
-                                    .filter(|s| !s.is_empty())
-                                    .or(s.nick.0.as_deref())
-                            })
-                            .unwrap_or_default()
+                        self.get::<NicknameSync>(n, 3).map(|s| s.shown()).unwrap_or_default()
                     } else {
-                        self.inventory.cards.word(*people)
+                        self.inventory.cards.word(*people).to_owned()
                     };
                     let prefix = roles
                         .iter()
@@ -190,7 +300,7 @@ impl World {
                             .write_string(Some(&format!("{prefix} {name}")))
                             .unwrap();
                     } else {
-                        payload.write_string(Some(name)).unwrap();
+                        payload.write_string(Some(&name)).unwrap();
                     }
                 }
                 SerialNumber { length, suffix } => {
@@ -402,6 +512,7 @@ fn color(s: &str) -> Option<[u8; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::AUTOSYNC;
     use crate::{roles::RoleTypeId as Role, state::Text, test_support::Lobby, Game};
     #[tokio::test]
     async fn creation_broadcasts_once_and_join_replays_even_empty_details() {
@@ -463,5 +574,96 @@ mod tests {
                 .custom_permissions(u16::from_le_bytes([msg[2], msg[3]])),
             0x3ff
         );
+    }
+
+    /// An AutosyncMessage as the client frames it, through the message handler.
+    fn command(l: &mut Lobby, id: u32, serial: u16, kind: ItemType, payload: &[u8]) {
+        let message = autosync(serial, kind, payload[0], &payload[1..]);
+        let conn = l.conn(id);
+        l.world
+            .on_message(&mut l.server, conn, message_id(AUTOSYNC), &mut NetworkReader::new(&message.as_slice()[2..]))
+            .unwrap();
+    }
+    /// The payloads of one item's AutosyncRpcs queued for a player.
+    fn sent(l: &mut Lobby, id: u32, serial: u16) -> Vec<Vec<u8>> {
+        let messages = l.outgoing(id, AUTOSYNC);
+        messages.into_iter().filter(|m| m[2..4] == serial.to_le_bytes()).map(|m| m[6..].to_vec()).collect()
+    }
+
+    #[tokio::test]
+    async fn every_keycard_can_be_inspected_and_stops_when_holstered_or_used() {
+        let mut l = Lobby::new(2, Default::default()).await;
+        let [a, b] = [l.players[0], l.players[1]];
+        l.set_role(a, Role::ClassD);
+        for kind in ItemType::ALL.iter().copied().filter(|&k| is_keycard(k)) {
+            let serial = l.world.server_add_item(&mut l.server, a, kind).unwrap();
+            l.world.cmd_select_item(&mut l.server, a, serial);
+            l.drain();
+            command(&mut l, a, serial, kind, &[2, 1]);
+            assert_eq!(sent(&mut l, a, serial), [[2, 1]], "{kind:?}");
+            assert_eq!(sent(&mut l, b, serial), [[2, 1]]);
+            // Only the surface pass has _allowInspect off: the client ignores the RPC.
+            command(&mut l, a, serial, kind, &[2, 1]);
+            assert_eq!(sent(&mut l, b, serial).len(), usize::from(kind == ItemType::SurfaceAccessPass));
+            // The client cancels, inspects again, then holsters the card.
+            command(&mut l, a, serial, kind, &[2, 0]);
+            command(&mut l, a, serial, kind, &[2, 1]);
+            l.world.cmd_select_item(&mut l.server, a, 0);
+            assert_eq!(sent(&mut l, b, serial), [[2, 0], [2, 1], [2, 0]]);
+            // Using the card ends the inspection.
+            l.world.cmd_select_item(&mut l.server, a, serial);
+            command(&mut l, a, serial, kind, &[2, 1]);
+            let requester = Requester { required: 1, signature: "Door_X".into() };
+            l.world.permission_used(&mut l.server, Some((kind, serial)), false, &requester);
+            assert!(l.world.inventory.cards.inspecting.is_empty());
+            let messages = sent(&mut l, b, serial);
+            assert_eq!(messages[1], [1, 0]);
+            assert_eq!(messages.get(2).is_some(), kind == ItemType::KeycardChaosInsurgency);
+            if let Some(details) = messages.get(2) {
+                assert_eq!(details[..], *b"\0\x03\x01\0\x07\0Door_X");
+            }
+            l.world.server_remove_item(&mut l.server, a, serial);
+        }
+    }
+
+    #[tokio::test]
+    async fn new_players_learn_the_inspections_and_the_snake_games() {
+        let mut l = Lobby::new(2, Default::default()).await;
+        let [a, b] = [l.players[0], l.players[1]];
+        l.set_role(a, Role::ClassD);
+        let kind = ItemType::KeycardChaosInsurgency;
+        let serial = l.world.server_add_item(&mut l.server, a, kind).unwrap();
+        l.world.cmd_select_item(&mut l.server, a, serial);
+        l.drain();
+        command(&mut l, a, serial, kind, &[2, 1]);
+        // NewReset with food at (12, 5), four moves right, food eaten, then up.
+        command(&mut l, a, serial, kind, &[0, 0, 11, 0, 0, 12, 5]);
+        for _ in 0..3 {
+            command(&mut l, a, serial, kind, &[0, 0, 1, 1, 0]);
+        }
+        command(&mut l, a, serial, kind, &[0, 0, 3, 1, 0, 127]);
+        command(&mut l, a, serial, kind, &[0, 2, 0, 1]);
+        command(&mut l, a, serial, kind, &[0, 0, 1, 0, 1]);
+        // A full resync from a client is not relayed.
+        command(&mut l, a, serial, kind, &[0, 0, 2, 0, 0, 127, 0]);
+        let messages = sent(&mut l, b, serial);
+        assert_eq!(messages.len(), 8);
+        assert_eq!(messages[1], [0, 0, 11, 0, 0, 12, 5]);
+        assert_eq!(messages[5], [0, 0, 3, 1, 0, 127]);
+        assert_eq!(messages[6], [0, 2, 0, 1]);
+
+        l.server.on_transport_connected(2, "127.0.0.1:2222".parse().unwrap(), &mut l.world);
+        l.world.on_add_player(&mut l.server, 3);
+        let joined = crate::movement::tests::outgoing(&mut l.server, 3, AUTOSYNC);
+        let templates: Vec<_> = joined.iter().filter(|m| m[2..4] == [0, 0] && [0, 10].contains(&m[4])).collect();
+        assert_eq!(templates[0][6], 3);
+        assert_eq!(templates[0][7..9], serial.to_le_bytes());
+        assert_eq!(templates[0].len(), 17);
+        let [lo, hi] = serial.to_le_bytes();
+        assert_eq!(templates[1][6..], [0, 1, lo, hi, 2, 0, 0, 127, 6, 12, 6, 12, 5, 11, 5, 10, 5, 9, 5, 8, 5]);
+
+        l.world.server_remove_item(&mut l.server, a, serial);
+        assert!(l.world.inventory.cards.snakes.full_sync().is_empty());
+        assert!(l.world.inventory.cards.inspecting.is_empty());
     }
 }

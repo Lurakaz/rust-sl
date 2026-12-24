@@ -1,4 +1,5 @@
 //! DecontaminationController, Facility level2 path 14270.
+use crate::HashMap;
 use crate::{
     damage::{translations, DamageHandler},
     facility::subtitle,
@@ -8,7 +9,6 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::HashMap;
 
 const ELAPSED: &str = "LightContainmentZoneDecontamination.DecontaminationElapsedMessage";
 const ANNOUNCEMENT: &str = "LightContainmentZoneDecontamination.DecontaminationAnnouncementMessage";

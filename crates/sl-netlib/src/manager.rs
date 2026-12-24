@@ -188,6 +188,12 @@ pub struct NetManager {
 impl NetManager {
     /// Binds sockets and spawns the actor. Returns the command handle and event stream.
     pub async fn start(cfg: NetConfig) -> std::io::Result<(NetHandle, mpsc::UnboundedReceiver<NetEvent>)> {
+        let (manager, handle, events) = Self::bind(cfg)?;
+        tokio::spawn(manager.run());
+        Ok((handle, events))
+    }
+
+    fn bind(cfg: NetConfig) -> std::io::Result<(Self, NetHandle, mpsc::UnboundedReceiver<NetEvent>)> {
         let sock4 = bind_udp(SocketAddr::new(IpAddr::V4(cfg.bind_v4), cfg.port))?;
         let sock6 = match cfg.bind_v6 {
             Some(a) => match bind_udp(SocketAddr::new(IpAddr::V6(a), cfg.port)) {
@@ -227,8 +233,7 @@ impl NetManager {
             out: Vec::new(),
             pings: pings.clone(),
         };
-        tokio::spawn(mgr.run());
-        Ok((NetHandle { tx: ctx, pings }, erx))
+        Ok((mgr, NetHandle { tx: ctx, pings }, erx))
     }
 
     async fn run(mut self) {
@@ -674,5 +679,102 @@ fn disable_udp_connreset(s: &socket2::Socket) {
     };
     if rc != 0 {
         tracing::debug!("SIO_UDP_CONNRESET failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+
+    /// A packet of some kind with plausible fields, damaged now and then.
+    fn hostile_packet(rng: &mut StdRng, time: i64, sequence: u16) -> Vec<u8> {
+        let mut p = match rng.gen_range(0..12) {
+            0 => {
+                let mut p = pk::new_packet(PacketProperty::ConnectRequest, 16 + rng.gen_range(0..20));
+                p[1..5].copy_from_slice(&PROTOCOL_ID.to_le_bytes());
+                p[5..13].copy_from_slice(&(time + rng.gen_range(-1..2)).to_le_bytes());
+                p[17] = *[16, 28, 0, 255].choose(rng).unwrap();
+                p
+            }
+            1 => pk::make_disconnect(rng.gen_range(0..4), time, &[7; 3]),
+            2 => {
+                let size = *[576, 1024, 1200, 1432, 1460, 1500].choose(rng).unwrap();
+                let mut p = vec![0; size];
+                p[0] = *[PacketProperty::MtuCheck as u8, PacketProperty::MtuOk as u8].choose(rng).unwrap();
+                p[1..5].copy_from_slice(&(size as i32).to_le_bytes());
+                p[size - 4..].copy_from_slice(&(size as i32).to_le_bytes());
+                p
+            }
+            3 | 4 => {
+                // Several packets in one, by the lengths they claim.
+                let kind = *[PacketProperty::Merged, PacketProperty::ReliableMerged].choose(rng).unwrap();
+                let mut p = pk::new_packet(kind, 0);
+                for _ in 0..rng.gen_range(0..4) {
+                    let inner = hostile_packet(rng, time, sequence);
+                    let claimed = if rng.gen_bool(0.9) { inner.len() as u16 } else { rng.gen() };
+                    p.extend(claimed.to_le_bytes());
+                    p.extend(inner);
+                }
+                p
+            }
+            _ => {
+                let mut p: Vec<u8> = (0..rng.gen_range(1..80)).map(|_| rng.gen()).collect();
+                p[0] = rng.gen_range(0..20) | if rng.gen_bool(0.2) { 0x80 } else { 0 };
+                if p.len() >= 10 {
+                    pk::set_fragment_header(&mut p, rng.gen_range(0..3), rng.gen_range(0..4), rng.gen_range(0..4));
+                }
+                p
+            }
+        };
+        if p.len() >= 4 && p[0] & 0x1f < 4 {
+            pk::set_sequence(&mut p, sequence.wrapping_add_signed(rng.gen_range(-70..200)));
+            pk::set_channel_id(&mut p, rng.gen_range(0..30));
+        }
+        if rng.gen_bool(0.1) {
+            p.truncate(rng.gen_range(0..=p.len()));
+        }
+        if rng.gen_bool(0.1) && !p.is_empty() {
+            let at = rng.gen_range(0..p.len());
+            p[at] = rng.gen();
+        }
+        p
+    }
+
+    /// A panic here ends the process in a release build, before anyone has authenticated.
+    #[tokio::test]
+    async fn no_datagram_ends_the_process() {
+        let config = NetConfig { bind_v4: Ipv4Addr::LOCALHOST, bind_v6: None, port: 0, a2s_info: Some(Arc::new(Vec::new)), ..Default::default() };
+        let (mut manager, _handle, mut events) = NetManager::bind(config).unwrap();
+        let mut rng = StdRng::seed_from_u64(1);
+        let (mut connected, mut received) = (0, 0);
+        let mut now = Instant::now();
+        for step in 0..200_000_u32 {
+            let from = SocketAddr::from(([192, 0, 2, rng.gen_range(1..9)], 1000));
+            let packet = hostile_packet(&mut rng, 1 + i64::from(step / 5000), (step / 40) as u16);
+            manager.on_datagram(packet, from);
+            if step % 20 == 0 {
+                now += Duration::from_millis(15);
+                manager.update(15., now);
+            }
+            while let Ok(event) = events.try_recv() {
+                match event {
+                    NetEvent::ConnectionRequest(request) => {
+                        let how = if rng.gen_bool(0.9) { Solve::Accept } else { Solve::Reject(vec![1; 9]) };
+                        manager.solve(request.id, how);
+                    }
+                    NetEvent::Connected { peer, .. } => {
+                        connected += 1;
+                        for method in [DeliveryMethod::ReliableOrdered, DeliveryMethod::Sequenced, DeliveryMethod::ReliableSequenced] {
+                            manager.send_to(peer, rng.gen_range(0..6), method, &[3; 900]);
+                        }
+                    }
+                    NetEvent::Receive { .. } => received += 1,
+                    NetEvent::Disconnected { .. } => {}
+                }
+            }
+            manager.out.clear();
+        }
+        assert!(connected > 50 && received > 1000, "{connected} {received}");
     }
 }

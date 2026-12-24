@@ -1,7 +1,7 @@
 //! FpcVisibilityController flags and the separate GetVisibleRole decision.
+use crate::HashMap;
 use super::{Motor, Role, Scp096State, World};
 use crate::layout;
-use std::collections::HashMap;
 
 pub(crate) fn flamingo(r: Role) -> bool {
     matches!(
@@ -173,7 +173,7 @@ fn observer_controllers_and_role_exceptions() {
         last_human: false,
         now: 0.,
     };
-    let mut seen = HashMap::new();
+    let mut seen = HashMap::default();
     let mut links = VisibilityLinks::default();
     let mut human = motor(Scientist);
     assert!(q.visible(Option::None, 1., &human, links, 1, &mut seen));

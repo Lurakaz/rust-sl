@@ -1,5 +1,6 @@
 //! AdminToys: the objects placed with `spawntoy`, their colliders and
 //! interactions, and VisualizeCollidersCommand.
+use crate::HashMap;
 use crate::{
     damage::DamageHandler,
     join::{parse_color, require},
@@ -14,7 +15,7 @@ use serde::Deserialize;
 use sl_core::{Identity, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, sync, NetworkWriter, Result as Wire, WireWrite};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     sync::OnceLock,
 };
 
@@ -54,20 +55,30 @@ enum Shape {
     Hull(Vec<Vec3>),
 }
 impl Shape {
-    fn cook(&self) -> SharedShape {
-        match self {
+    fn cook(&self) -> Option<SharedShape> {
+        Some(match self {
             Self::Box([x, y, z]) => SharedShape::cuboid(*x, *y, *z),
             Self::Sphere(r) => SharedShape::ball(*r),
             &Self::Capsule(axis, half, r) => {
                 let end = Vector::ith(axis, half);
                 SharedShape::capsule((-end).into(), end.into(), r)
             }
-            Self::Hull(points) => {
-                let points: Vec<_> = points.iter().copied().map(Point::from).collect();
-                SharedShape::convex_hull(&points).unwrap()
-            }
-        }
+            Self::Hull(points) => return hull(&points.iter().copied().map(Point::from).collect::<Vec<_>>()),
+        })
     }
+}
+/// Whether a collider can have this point, in meters. The trees of much larger ones overflow, and
+/// building them never ends.
+fn in_reach(p: &Point<f32>) -> bool {
+    p.coords.iter().all(|v| v.abs() < 1e5)
+}
+/// `SharedShape::convex_hull`, which panics when the points are too close together.
+fn hull(points: &[Point<f32>]) -> Option<SharedShape> {
+    if !points.iter().all(in_reach) {
+        return None;
+    }
+    let (points, faces) = rapier3d::parry::transformation::try_convex_hull(points).ok()?;
+    SharedShape::convex_mesh(points, &faces)
 }
 /// PrimitiveToyMeshPair.Mesh: vertices and triangles.
 type Mesh = (Vec<Vec3>, Vec<[u32; 3]>);
@@ -319,9 +330,9 @@ fn primitive_shape(kind: i32, [x, y, z]: Vec3) -> Option<SharedShape> {
     let points: Vec<_> = vertices.iter().map(|&[a, b, c]| point![a * x, b * y, c * z]).collect();
     // Planes, quads and flat triangles are not convex.
     if matches!(kind, 4 | 5 | 7 | 9) {
-        Some(SharedShape::trimesh(points, faces.clone()))
+        points.iter().all(in_reach).then(|| SharedShape::trimesh(points, faces.clone()))
     } else {
-        SharedShape::convex_hull(&points)
+        hull(&points)
     }
 }
 
@@ -331,7 +342,7 @@ impl World {
             CommandSender::Player(id) => Some(id),
             CommandSender::Console => None,
         };
-        require(id.map_or(u64::MAX, |id| self.sessions[&id].permissions), &[FACILITY_MANAGEMENT])?;
+        require(self.sender_permissions(id), &[FACILITY_MANAGEMENT])?;
         match name {
             "destroytoy" => self.destroy_toy(srv, id, args),
             "visualizecolliders" => self.visualize_colliders(srv, id),
@@ -492,7 +503,7 @@ impl World {
     fn toy_shapes(&self, prefab: &Prefab, kind: &Kind, root: Pose, scale: Vec3) -> (Vec<(Pose, SharedShape, usize)>, bool) {
         const INTERACTABLE_LAYER: usize = 9;
         let [x, y, z] = scale.map(f32::abs);
-        let shapes = match *kind {
+        let mut shapes: Vec<(Pose, SharedShape, usize)> = match *kind {
             Kind::Primitive { shape, flags, .. } if flags & 1 != 0 => {
                 primitive_shape(shape, scale).map(|s| (root, s, 0)).into_iter().collect()
             }
@@ -506,19 +517,21 @@ impl World {
                     }
                     _ => return (Vec::new(), true),
                 };
-                return (vec![(root, shape, INTERACTABLE_LAYER)], true);
+                let mut shapes = vec![(root, shape, INTERACTABLE_LAYER)];
+                retain_in_reach(&mut shapes);
+                return (shapes, true);
             }
             Kind::Capybara { collisions: false } => Vec::new(),
             _ => prefab
                 .colliders
                 .iter()
-                .map(|(at, turn, shape, layer, _)| {
+                .filter_map(|(at, turn, shape, layer, _)| {
                     let local = crate::layout::geometry::pose(at.map(|v| v * scale[0]), *turn);
-                    let shape = scaled(shape, scale[0]);
-                    (root * local, shape.cook(), *layer)
+                    Some((root * local, scaled(shape, scale[0]).cook()?, *layer))
                 })
                 .collect(),
         };
+        retain_in_reach(&mut shapes);
         (shapes, false)
     }
 
@@ -587,7 +600,11 @@ impl World {
     }
 
     /// The ShootingTarget whose IDestructible owns a collider.
+    /// Mice count as targets.
     pub(crate) fn target_of(&self, collider: ColliderHandle) -> Option<u32> {
+        if let Some(mouse) = self.mouse.as_ref().filter(|m| m.collider == collider) {
+            return Some(mouse.net);
+        }
         // The root BoxCollider is the first of the prefab.
         let mut live = self.toys.live.iter().filter(|(_, t)| t.handles.first() == Some(&collider));
         live.find(|(_, t)| data().toys[&t.asset].bullseye.is_some()).map(|(&net, _)| net)
@@ -612,6 +629,9 @@ impl World {
 
     /// ShootingTarget.Damage.
     pub(crate) fn damage_target(&mut self, srv: &mut Server, net: u32, handler: &DamageHandler, hit: Vector<f32>) -> bool {
+        if self.mouse.as_ref().is_some_and(|m| m.net == net) {
+            return self.hit_mouse(srv, handler.attacker.hub.filter(|_| handler.kind.has_attacker()));
+        }
         let Some(center) = self.target_center(net) else {
             return false;
         };
@@ -703,6 +723,14 @@ impl World {
             _ => None,
         }
     }
+}
+
+/// Leaves out the colliders that an extreme scale made too large.
+fn retain_in_reach(shapes: &mut Vec<(Pose, SharedShape, usize)>) {
+    shapes.retain(|(at, shape, _)| {
+        let bounds = shape.compute_aabb(at);
+        in_reach(&bounds.mins) && in_reach(&bounds.maxs)
+    });
 }
 
 /// Uniformly scaled prefab shapes.

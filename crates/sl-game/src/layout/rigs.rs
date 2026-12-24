@@ -463,6 +463,7 @@ impl Mover {
         }
         let posed = self.animator.posed();
         scene.animate(&super::geometry::slot(self.animator.instance(), &self.root), &self.root, &posed);
+        scene.settle();
         Some(self.posed.replace(posed))
     }
     /// How `bone` moved since `before`, in world space.

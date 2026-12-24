@@ -3,7 +3,7 @@
 use crate::{
     damage::DamageHandler,
     facility::subtitle,
-    layout::doors::{flags, lock, Kind, OpenerEvent},
+    layout::doors::{flags, lock, permissions::Requester, Kind, OpenerEvent},
     state::{BlastDoor, Warhead, WarheadInfo, WarheadPanel},
     World,
 };
@@ -572,7 +572,9 @@ impl World {
                 } else {
                     return true;
                 }
-                self.permission_used(srv, callback, allowed);
+                // AlphaWarheadActivationPanel has an empty RequesterLogSignature.
+                let requester = Requester { required: flags::ALPHA_WARHEAD, signature: String::new() };
+                self.permission_used(srv, callback, allowed, &requester);
             }
             (false, 0)
                 if enabled

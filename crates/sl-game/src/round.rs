@@ -1,5 +1,6 @@
 //! Round lifecycle: RoundSummary (end conditions and summary), RoundRestart and the
 //! round related RemoteAdmin / server console commands.
+use crate::HashSet;
 use crate::{
     damage::{translations, DamageHandler, Kind},
     roles::{Faction, RoleChangeReason, RoleTypeId as Role, Team},
@@ -8,7 +9,6 @@ use crate::{
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkMessage, NetworkReader, NetworkWriter};
-use std::collections::HashSet;
 use tracing::info;
 
 pub(crate) const SHOW_SUMMARY_RPC: &str = "System.Void RoundSummary::RpcShowRoundSummary(RoundSummary/SumInfo_ClassList,RoundSummary/SumInfo_ClassList,RoundSummary/LeadingTeam,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)";
@@ -362,6 +362,14 @@ pub(crate) enum CommandSender {
     Player(u32),
     Console,
 }
+impl CommandSender {
+    pub(crate) fn player(self) -> Option<u32> {
+        match self {
+            Self::Player(id) => Some(id),
+            Self::Console => None,
+        }
+    }
+}
 
 /// `Misc.TryCommandModeFromArgs` for one argument.
 pub(crate) fn command_mode(arg: &str) -> Option<bool> {
@@ -436,6 +444,7 @@ impl World {
 
     /// Init's end: `NetworkRoundStarted = true`, `RpcRoundStarted`.
     pub(crate) fn begin_round(&mut self, srv: &mut Server, host: u32) {
+        self.metrics_round_started();
         self.assign_roles(srv);
         self.edit::<CharacterClassManager>(host, 1, 4).started = true;
         srv.send_rpc(
@@ -723,6 +732,7 @@ impl World {
         } else {
             s_escaped / start.scientists
         };
+        self.metrics_round_ended(leading);
         let text = format!(
             "Round finished! Anomalies: {} | Chaos: {} | Facility Forces: {} | D escaped percentage: {d_pct} | S escaped percentage: {s_pct}.",
             list.scps_except_zombies + list.zombies,
@@ -732,7 +742,7 @@ impl World {
         info!("{text}");
         self.logs.add(crate::server_logs::Module::GameLogic, crate::server_logs::Type::GameEvent, &text);
         self.friendly_fire.paused = true;
-        summary.phase = Phase::Ending {
+        self.round.summary.as_mut().unwrap().phase = Phase::Ending {
             remaining: SUMMARY_DELAY,
             leading,
             list,
@@ -812,13 +822,8 @@ impl World {
         remote_admin: bool,
     ) -> Option<(bool, String)> {
         let name = name.to_ascii_lowercase();
-        let permitted = match sender {
-            CommandSender::Console => true,
-            CommandSender::Player(n) => self
-                .sessions
-                .get(&n)
-                .is_some_and(|s| s.permissions & ROUND_EVENTS != 0),
-        };
+        let bits = self.sender_permissions(sender.player());
+        let permitted = bits & ROUND_EVENTS != 0;
         let denied = || Some((false, NO_PERMISSION.to_string()));
         match name.as_str() {
             "forcestart" | "fs" | "rs" | "start" | "roundstart" => {
@@ -896,10 +901,8 @@ impl World {
                         self.round_command(srv, sender, "roundrestart", &args[1..], true)
                     }
                     Some(cmd @ ("DETONATION_START" | "DETONATION_CANCEL" | "DETONATION_INSTANT")) => {
-                        if let CommandSender::Player(n) = sender {
-                            if !self.sessions.get(&n).is_some_and(|s| s.permissions & 0x80 != 0) {
-                                return Some((false, "You don't have permissions to execute this command.\nRequired permission: WarheadEvents".into()));
-                            }
+                        if bits & 0x80 == 0 {
+                            return Some((false, "You don't have permissions to execute this command.\nRequired permission: WarheadEvents".into()));
                         }
                         let response = self.warhead_command(srv, cmd);
                         info!("{} executed {cmd}.", self.log_name(sender));
@@ -925,11 +928,11 @@ impl World {
     /// `ICommandSender.LogName`.
     fn log_name(&self, sender: CommandSender) -> String {
         match sender {
-            CommandSender::Console => "SERVER CONSOLE".into(),
+            CommandSender::Console => self.sender_name(None),
             CommandSender::Player(n) => {
                 let nick = self
                     .get::<crate::state::NicknameSync>(n, 3)
-                    .and_then(|s| s.nick.0.clone())
+                    .map(|s| s.name().to_owned())
                     .unwrap_or_default();
                 let user = self
                     .sessions
@@ -946,6 +949,10 @@ impl World {
     pub fn console_command(&mut self, srv: &mut Server, line: &str) -> Option<String> {
         let command = line.strip_prefix('/').unwrap_or(line);
         if self.queue_config_reload(srv, None, &crate::join::command_tokens(command)) {
+            return None;
+        }
+        if let Some(text) = line.strip_prefix('@').filter(|t| !t.is_empty()) {
+            self.admin_chat(srv, None, text);
             return None;
         }
         if let Some(query) = line.strip_prefix('/').filter(|q| !q.is_empty()) {

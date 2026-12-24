@@ -626,6 +626,7 @@ impl World {
             }
             c.animate(&mut layout.scene, dt);
         }
+        layout.scene.settle();
     }
 
     pub(crate) fn lock_elevators(&mut self, groups: &[i32], reason: u16, lock: bool) {
@@ -766,6 +767,13 @@ impl World {
         Some((rooms, closed))
     }
 
+    /// Sends a lift to its next level, whatever its panels allow.
+    #[cfg(test)]
+    pub(crate) fn send_elevator(&mut self, waypoint: u8) {
+        let index = usize::from(waypoint) - 1;
+        let c = &self.layout.elevators[index];
+        self.move_chamber(index, (c.to + 1) % c.stops.len());
+    }
     fn move_chamber(&mut self, index: usize, destination: usize) {
         let c = &mut self.layout.elevators[index];
         c.queued = None;

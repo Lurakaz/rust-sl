@@ -1,6 +1,7 @@
 //! SCP-330: Scp330Bag, Scp330NetworkHandler, Scp330Pickup and its search
 //! completor, the candies with the black candy outcomes, and the
 //! Scp330Interobject bowl with its severed hands punishment.
+use crate::HashMap;
 use super::effects::index::*;
 use super::{pickups::Extra, AddReason, ItemType, World};
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, rpc::function_hash, NetworkWriter};
-use std::collections::HashMap;
 
 const SELECT: &str = "InventorySystem.Items.Usables.Scp330.SelectScp330Message";
 const SYNC: &str = "InventorySystem.Items.Usables.Scp330.SyncScp330Message";
@@ -216,6 +216,12 @@ impl World {
                 self.server_remove_item(srv, id, serial);
             }
         }
+    }
+
+    /// Scp330Bag.ServerConfirmAcqusition: the client drops a SyncScp330Message
+    /// for a bag it does not hold yet, so the candies go out again once it does.
+    pub(super) fn scp330_confirmed(&mut self, srv: &mut Server, id: u32, serial: u16) {
+        self.refresh_bag(srv, id, serial);
     }
 
     /// Scp330Bag.ServerProcessPickup.
@@ -768,7 +774,7 @@ mod tests {
         l.world.deal_damage(&mut l.server, a, handler(-1.));
         let pickups = &l.world.inventory.scp330.pickups;
         assert_eq!(pickups.len(), 20);
-        let mut serials = std::collections::HashSet::new();
+        let mut serials = crate::HashSet::default();
         for (&net, candies) in pickups {
             assert!(candies.len() == 1 && (1..=7).contains(&candies[0]));
             let p = l.world.pickup(net).unwrap();
@@ -794,6 +800,73 @@ mod tests {
         assert!(l.world.stats(a).unwrap().cur(StatId::Ahp) >= 29.);
         assert_eq!(l.world.bag_candies(bag), &[candy::RED]);
         assert_eq!(l.world.held_serial(a), 0);
+    }
+
+    /// Inventory.TargetRefreshItems creates the bag on the client, which then
+    /// sends CmdConfirmAcquisition. SyncScp330Message is lost before that.
+    fn confirm(l: &mut Lobby, a: u32) -> u16 {
+        l.world.update_inventories(&mut l.server, &[a]);
+        l.drain();
+        let bag = l.world.try_get_bag(a).unwrap();
+        let mut payload = 1i32.to_le_bytes().to_vec();
+        payload.extend(bag.to_le_bytes());
+        l.command(a, 19, "System.Void InventorySystem.Inventory::CmdConfirmAcquisition(System.UInt16[])", &payload);
+        bag
+    }
+    fn select(l: &mut Lobby, a: u32, bag: u16, raw: i8) {
+        let mut payload = bag.to_le_bytes().to_vec();
+        l.command(a, 19, "System.Void InventorySystem.Inventory::CmdSelectItem(System.UInt16)", &payload);
+        assert_eq!(l.world.held_serial(a), bag);
+        payload.push(raw as u8);
+        l.receive(a, SELECT, &payload);
+    }
+    /// The bag is gone, nothing is held and the client hears about it.
+    fn assert_bag_removed(l: &mut Lobby, a: u32, bag: u16) {
+        assert!(l.world.inventory(a).unwrap().items.get(bag).is_none());
+        assert!(l.world.try_get_bag(a).is_none());
+        assert_eq!(l.world.held_serial(a), 0);
+        assert!(l.world.inventory(a).unwrap().send_items);
+        l.world.update_inventories(&mut l.server, &[a]);
+        assert!(!l.world.inventory(a).unwrap().send_items);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_bag_sends_its_candies_again() {
+        let (mut l, a) = lobby().await;
+        l.world.try_add_candy(&mut l.server, a, candy::GREEN);
+        let bag = confirm(&mut l, a);
+        let sync = l.outgoing(a, SYNC);
+        assert_eq!(sync.len(), 1);
+        assert_eq!(&sync[0][2..], &[bag as u8, (bag >> 8) as u8, 1, candy::GREEN]);
+    }
+
+    #[tokio::test]
+    async fn eating_the_last_candy_removes_the_bag() {
+        let (mut l, a) = lobby().await;
+        l.world.try_add_candy(&mut l.server, a, candy::GREEN);
+        l.world.try_add_candy(&mut l.server, a, candy::YELLOW);
+        let bag = confirm(&mut l, a);
+        for left in [1, 0] {
+            select(&mut l, a, bag, 1);
+            for _ in 0..200 {
+                l.world.update_usables(&mut l.server, 0.05);
+            }
+            assert_eq!(l.world.bag_candies(bag).len(), left);
+        }
+        assert_bag_removed(&mut l, a, bag);
+    }
+
+    #[tokio::test]
+    async fn dropping_every_candy_removes_the_bag() {
+        let (mut l, a) = lobby().await;
+        l.world.try_add_candy(&mut l.server, a, candy::GREEN);
+        l.world.try_add_candy(&mut l.server, a, candy::YELLOW);
+        let bag = confirm(&mut l, a);
+        select(&mut l, a, bag, -2);
+        assert_eq!(l.world.bag_candies(bag), &[candy::GREEN]);
+        l.receive(a, SELECT, &[bag as u8, (bag >> 8) as u8, -1i8 as u8]);
+        assert_bag_removed(&mut l, a, bag);
+        assert_eq!(l.world.inventory.scp330.pickups.len(), 2);
     }
 
     #[tokio::test]

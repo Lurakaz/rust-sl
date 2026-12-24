@@ -1,4 +1,5 @@
 //! DummyActionCollector: the actions Remote Admin can request from a dummy.
+use crate::HashMap;
 use super::keys::{Key, Keys, Listener, Press};
 use crate::{
     inventory::{dummy::Emulated, ItemType},
@@ -7,7 +8,6 @@ use crate::{
     World,
 };
 use sl_core::Server;
-use std::collections::HashMap;
 
 /// FpcMouseLook and FpcMotor steps.
 const TURNS: [f32; 4] = [1., 10., 45., 180.];

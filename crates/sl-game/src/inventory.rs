@@ -1,6 +1,7 @@
 //! Inventory: StartingInventories loadouts, ItemSerialGenerator, CurItem
 //! selection, body armor mobility modifiers and the owner refresh RPCs.
 //! Item templates (category, armor values) come from data/items.json.
+use crate::HashMap;
 use crate::{
     roles::{RoleChangeReason, RoleTypeId as Role, Team},
     state::{Inventory, Item},
@@ -9,12 +10,13 @@ use crate::{
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkWriter};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 pub(crate) mod distributor;
 pub(crate) mod lockers;
 pub(crate) mod jailbird;
 mod lights;
 mod keycards;
+mod snake;
 mod melee;
 pub(crate) mod micro_hid;
 mod tape;
@@ -38,6 +40,7 @@ pub(crate) mod search;
 mod snowballs;
 mod throwables;
 pub(crate) use firearms::primary_ammo;
+pub(crate) use keycards::is_keycard;
 pub(crate) use throwables::{read_request as read_throwable, Request as ThrowRequest};
 pub(crate) use search::{read_request as read_search, Request as SearchRequest, Searches};
 pub(crate) const AUTOSYNC: &str = "InventorySystem.Items.Autosync.AutosyncMessage";
@@ -509,6 +512,7 @@ impl World {
             ItemType::SCP1507Tape => return self.tape_command(srv, id, serial),
             ItemType::MarshmallowItem => return self.marshmallow_command(srv, id, serial, payload),
             ItemType::MicroHID => return self.micro_command(srv, id, serial, payload),
+            kind if keycards::is_keycard(kind) => return self.keycard_command(srv, serial, kind, payload),
             _ => return self.process_firearm_sync(srv, id, serial, item.kind, payload),
         }
         if self.has_block(id, crate::blockers::blocked::ITEM_PRIMARY_ACTION) {
@@ -847,6 +851,9 @@ impl World {
             {
                 if !item.acquired {
                     item.acquired = true;
+                    if item.kind == ItemType::SCP330 {
+                        self.scp330_confirmed(srv, id, serial);
+                    }
                     self.resend_attachments(srv, serial);
                     self.send_radio(srv, id);
                 }

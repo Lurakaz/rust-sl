@@ -24,6 +24,7 @@ impl Lobby {
         .await
         .unwrap();
         let mut server = Server::new(net, Default::default());
+        server.cfg.max_connections = server.cfg.max_connections.max(config.max_players as usize);
         let mut world = World::new(
             sl_config::GameConfig {
                 online_mode: false,
@@ -72,6 +73,31 @@ impl Lobby {
                 ..Default::default()
             },
         );
+    }
+    /// Runs a [Command] of a hub as its client sends it.
+    pub fn command(&mut self, id: u32, component: u8, name: &str, payload: &[u8]) {
+        let conn = self.conn(id);
+        let hash = sl_mirror::rpc::function_hash(name);
+        self.world.on_command(&mut self.server, conn, id, component, hash, payload);
+    }
+    /// Handles a message as the client of `id` sends it.
+    pub fn receive(&mut self, id: u32, name: &str, payload: &[u8]) {
+        let conn = self.conn(id);
+        let mut reader = sl_mirror::NetworkReader::new(payload);
+        self.world.on_message(&mut self.server, conn, sl_mirror::message_id(name), &mut reader).unwrap();
+    }
+    /// InteractionCoordinator.CmdServerInteract on a networked interactable.
+    pub fn interact(&mut self, id: u32, target: u32, collider: u8) {
+        let mut payload = target.to_le_bytes().to_vec();
+        payload.push(collider);
+        let name = "System.Void Interactables.InteractionCoordinator::CmdServerInteract(Mirror.NetworkIdentity,System.Byte)";
+        self.command(id, 18, name, &payload);
+    }
+    /// The FpcFromClientMessage of a client at a world position.
+    pub fn walk(&mut self, id: u32, position: [f32; 3], state: u8, jump: bool) {
+        let point = self.world.layout.relative(position, 0.).unwrap();
+        let body = crate::movement::replay::client_message(point, state, jump);
+        self.receive(id, "PlayerRoles.FirstPersonControl.NetworkMessages.FpcFromClientMessage", &body);
     }
     /// Drop everything queued so far on every connection.
     /// Puts the camera of a hub at `camera`, looking along the horizontal `dir`.

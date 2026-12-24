@@ -1,11 +1,11 @@
 //! Mirror readers run before handler dispatch, including before AddPlayer.
+use crate::HashMap;
 use crate::{
     auth::Response,
     channel::Envelope,
     wire::{AUTH, ENVELOPE},
 };
 use sl_mirror::{message_id, Error, NetworkReader, Result};
-use std::collections::HashMap;
 
 macro_rules! messages{
     ($($key:ident => $name:expr,)+)=>{
@@ -92,7 +92,7 @@ pub enum Incoming<'a> {
 pub enum Setting {
     Privacy(u8),
     GroupMute(u8),
-    Spawn(bool, HashMap<i8, i8>),
+    Spawn(bool, Vec<(i8, i8)>),
     Setup(u8, u32),
     Overwatch(bool, u32, bool, bool),
     Spectate(u32),
@@ -105,7 +105,8 @@ pub struct Settings {
     pub specific: HashMap<(u8, i32), SettingValue>,
     pub privacy: Option<u8>,
     pub(crate) group_mute: u8,
-    pub(crate) spawn: Option<(bool, HashMap<i8, i8>)>,
+    /// OptOutOfScp and the weight of each SCP, in the order of the client.
+    pub(crate) spawn: Option<(bool, Vec<(i8, i8)>)>,
     pub(crate) attachments: HashMap<u8, u32>,
     pub(crate) overwatch: Option<(bool, u32, bool, bool)>,
     spectate: u32,
@@ -247,9 +248,13 @@ pub fn read<'a>(id: u16, r: &mut NetworkReader<'a>) -> Result<Incoming<'a>> {
         Kind::Emotion => Incoming::Emotion { hub: r.read_u32()?, preset: r.read_u8()? },
         Kind::Spawn => {
             let opt = r.read_bool()?;
-            let mut prefs = HashMap::new();
+            let mut prefs: Vec<(i8, i8)> = Vec::new();
             for _ in 0..r.read_u8()? {
-                prefs.insert(r.read_i8()?, r.read_i8()?.clamp(-5, 5));
+                let (role, weight) = (r.read_i8()?, r.read_i8()?.clamp(-5, 5));
+                match prefs.iter_mut().find(|(known, _)| *known == role) {
+                    Some(known) => known.1 = weight,
+                    None => prefs.push((role, weight)),
+                }
             }
             Save(Setting::Spawn(opt, prefs))
         }
@@ -346,7 +351,7 @@ fn conditional_fields_and_join_preferences() {
         };
         settings.apply(s);
     }
-    assert_eq!(settings.spawn.unwrap().1[&2], 5);
+    assert_eq!(settings.spawn.unwrap(), (true, vec![(2, 5)]));
     assert_eq!(settings.group_mute, 9);
     assert_eq!(settings.privacy, Some(5));
     assert_eq!(settings.attachments[&2], 8);
@@ -355,7 +360,7 @@ fn conditional_fields_and_join_preferences() {
 #[test]
 fn settings_require_matching_type_and_id_before_reading() {
     let mut s = Settings::default();
-    let defs = HashMap::from([((4, 2), 0), ((5, 2), 2)]);
+    let defs = HashMap::from_iter([((4, 2), 0), ((5, 2), 2)]);
     s.response(4, 1, &[], &defs).unwrap();
     s.response(3, 2, &[], &defs).unwrap();
     assert!(s.specific.is_empty());

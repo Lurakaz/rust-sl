@@ -211,6 +211,24 @@ fn spread(angle: f32, forward: Vector<f32>) -> Vector<f32> {
         * forward
 }
 
+/// Where the rays of a shot can go: their common origin, the center direction and
+/// how far they stray from it, as a fraction of the distance.
+struct Cone {
+    origin: Vector<f32>,
+    dir: Vector<f32>,
+    stray: f32,
+    range: f32,
+}
+impl Cone {
+    /// Whether a ray can come within `radius` of `center`.
+    fn reaches(&self, center: Vector<f32>, radius: f32) -> bool {
+        let d = center - self.origin;
+        let along = d.dot(&self.dir);
+        let aside = (d.norm_squared() - along * along).max(0.).sqrt();
+        along >= -radius && along <= self.range + radius && aside <= radius + self.stray * (along.max(0.) + radius)
+    }
+}
+
 impl World {
     pub(crate) fn read_shot(&self, srv: &Server, id: u32, reader: &mut NetworkReader<'_>) -> Option<Shot> {
         let owner = relative(reader)?;
@@ -278,6 +296,16 @@ impl World {
                 Vector::from(self.backtracked_position(srv, target, pos, 0.4, 0., true)?),
             ))
         });
+        // Barrels are centimeters apart, and pellets stray by `scale` degrees.
+        let stray = match &bullet.buckshot {
+            Some(b) => {
+                let widest = b.pattern.pellets.iter().map(|p| p[0].hypot(p[1])).fold(1., f32::max);
+                (widest * b.scale * 1.5).to_radians().tan()
+            }
+            None => bullet.barrels.iter().map(|b| b[2].hypot(b[3]) * 2.).fold(0., f32::max),
+        };
+        let cone = Cone { origin: camera, dir: base.normalize(), stray, range: bullet.range() };
+        let cone = bullet.beam.is_none().then_some(cone);
         let mut aim = Aim {
             id: Some(id),
             attacker: self.footprint(id),
@@ -285,7 +313,7 @@ impl World {
             owner,
             forward,
             primary: primary.map(|p| p.0),
-            targets: self.backtracked_targets(srv, id, shot, primary),
+            targets: self.backtracked_targets(srv, id, shot, primary, cone),
         };
         if let Some(beam) = bullet.beam {
             return self.fire_disruptor(srv, &aim, camera, base, beam, &bullet);
@@ -586,13 +614,15 @@ impl World {
         }
     }
 
-    /// Hitboxes of every other player at the poses this shot was aimed at.
+    /// Hitboxes of the other players at the poses this shot was aimed at, without
+    /// the ones out of reach of `cone`.
     fn backtracked_targets(
         &self,
         srv: &Server,
         id: u32,
         shot: &Shot,
         primary: Option<(u32, Vector<f32>)>,
+        cone: Option<Cone>,
     ) -> Vec<(u32, super::hitboxes::Posed)> {
         let others = self.movement.motors.iter().filter(|(&target, _)| target != id);
         others
@@ -602,6 +632,10 @@ impl World {
                     || motor.trace.rewind(shot.when, srv.local_time(), position.into()),
                     |(_, v)| v,
                 );
+                let reach = self.hitbox_reach(target, motor.scale);
+                if cone.as_ref().is_some_and(|cone| !cone.reaches(center, reach)) {
+                    return None;
+                }
                 Some((target, self.hitboxes(target, center)?))
             })
             .collect()
@@ -646,7 +680,7 @@ impl World {
             forward: dir,
             primary: None,
             // No owner loses its hitboxes, not even the one that dropped it.
-            targets: self.backtracked_targets(srv, 0, &shot, None),
+            targets: self.backtracked_targets(srv, 0, &shot, None, None),
             attacker,
         };
         self.fire_disruptor(srv, &aim, origin, dir, beam, bullet)

@@ -943,6 +943,51 @@ mod tests {
         assert_eq!(v, vec![R::InvalidChallengeKey as u8]);
     }
 
+    /// A panic here ends the process in a release build, before anyone has authenticated.
+    #[test]
+    fn no_request_ends_the_process() {
+        use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut answers = std::collections::BTreeSet::new();
+        for online_mode in [false, true] {
+            let mut g = gate();
+            g.cfg.use_challenge = false;
+            g.cfg.online_mode = online_mode;
+            g.delay_connections = false;
+            for step in 0..50_000 {
+                let mut d = NetDataWriter::new();
+                header(&mut d, 0);
+                d.put_i32(0);
+                // The fields of a real request, any of which may be missing or nonsense.
+                for field in [0, 1, 2, 3, 4, 3] {
+                    match if rng.gen_bool(0.9) { field } else { rng.gen_range(0..6) } {
+                        0 => d.put_str(["7@steam", "a@discord", "", "@", "🦩@northwood", "x"].choose(&mut rng).unwrap()),
+                        1 => d.put_i64(*[i64::MAX, i64::MIN, 0, 1 << 40].choose(&mut rng).unwrap()),
+                        2 => d.put_u8(rng.gen()),
+                        3 => d.put_bytes_with_length(&vec![rng.gen(); rng.gen_range(0..90)]),
+                        4 => d.put_str(["BR", "", "é"].choose(&mut rng).unwrap()),
+                        _ => d.put_u16(rng.gen()),
+                    };
+                }
+                let mut data = d.data().to_vec();
+                if rng.gen_bool(0.3) {
+                    data.truncate(rng.gen_range(0..=data.len()));
+                } else if rng.gen_bool(0.3) {
+                    let at = rng.gen_range(0..data.len());
+                    data[at] = rng.gen();
+                }
+                let addr = SocketAddr::from(([192, 0, 2, rng.gen()], 5));
+                let request = RequestCtx { addr, data: &data, connected_peers: step % 40, pending_requests: step % 7 };
+                match g.process(&request, &H) {
+                    Decision::RejectForce(v) | Decision::Reject(v) => answers.insert(v[0]),
+                    _ => answers.insert(255),
+                };
+                g.tick(0.05, &H);
+            }
+        }
+        assert!(answers.len() > 6 && answers.contains(&255), "{answers:?}");
+    }
+
     #[test]
     fn invalid_utf8_maps_to_error_like_csharp_catch() {
         let mut g = gate();

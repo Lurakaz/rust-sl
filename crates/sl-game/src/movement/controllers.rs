@@ -9,6 +9,15 @@ const JUMP: &str =
 const GRAVITY: &str = "PlayerRoles.FirstPersonControl.SyncedGravityMessages+GravityMessage";
 const SCALE: &str = "PlayerRoles.FirstPersonControl.SyncedScaleMessages+ScaleMessage";
 
+/// Players only collide as if they were this much larger, and fall with this much gravity (m/s²).
+/// Clients get the values of the command, but the collisions of a player the size of the facility
+/// take seconds per frame.
+const MAX_SCALE: f32 = 20.;
+const MAX_GRAVITY: f32 = 1000.;
+pub(super) fn physical_gravity(gravity: [f32; 3]) -> [f32; 3] {
+    gravity.map(|v| v.clamp(-MAX_GRAVITY, MAX_GRAVITY))
+}
+
 #[derive(Default)]
 pub(super) struct Synced {
     pub gravity: Option<[f32; 3]>,
@@ -53,6 +62,10 @@ impl World {
                 },
             );
             return true;
+        }
+        if position.iter().any(|v| !v.is_finite()) {
+            tracing::debug!(target: "fpc", id, ?position, reason = "not_finite", "override rejected");
+            return false;
         }
         let Some(motor) = self.movement.motors.get_mut(&id) else {
             tracing::debug!(target: "fpc", id, ?position, reason = "no_motor", "override rejected");
@@ -103,7 +116,8 @@ impl World {
         }
         for id in ids {
             if let Some(motor) = self.movement.motors.get(&id) {
-                pack(&mut w, SCALE, self.player_id(id), &motor.scale);
+                let scale = self.movement.controllers.get(&id).and_then(|s| s.scale).unwrap_or(motor.scale);
+                pack(&mut w, SCALE, self.player_id(id), &scale);
                 srv.send_bytes(conn, w.as_slice(), RELIABLE);
             }
             if self
@@ -137,7 +151,7 @@ impl World {
         };
         self.movement.controllers.entry(id).or_default().gravity = Some(gravity);
         if let Some(motor) = self.movement.motors.get_mut(&id) {
-            motor.gravity = gravity;
+            motor.gravity = physical_gravity(gravity);
         }
         self.broadcast_controller(srv, GRAVITY, player, gravity);
         true
@@ -154,7 +168,7 @@ impl World {
         let Some(identity) = srv.identity_mut(id) else {
             return false;
         };
-        motor.scale = scale;
+        motor.scale = scale.map(|v| v.clamp(-MAX_SCALE, MAX_SCALE));
         identity.scale = scale;
         self.movement.controllers.entry(id).or_default().scale = Some(scale);
         self.broadcast_controller(srv, SCALE, player, scale);

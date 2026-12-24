@@ -946,7 +946,7 @@ impl World {
                 }
             }
             // Every ICustomVisibilityRole is an FPC role.
-            let visible = !fpc || self.validate_visibility(srv, receiver, id, None).0;
+            let visible = !fpc || self.validate_visibility(srv, receiver, id).0;
             let mut w = NetworkWriter::new();
             w.write_u8(clip);
             w.write_u8(channel);

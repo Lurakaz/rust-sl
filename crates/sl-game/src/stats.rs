@@ -247,7 +247,7 @@ impl PlayerStats {
         if id == StatId::Essence && amount > 0. {
             self.essence_regen = Some(now);
         }
-        let value = (self.cur(id) + amount).clamp(id.min(), self.max(id));
+        let value = crate::clamp(self.cur(id) + amount, id.min(), self.max(id));
         self.set(id, value, now)
     }
     pub fn flags(&self) -> u8 {
@@ -398,10 +398,10 @@ impl PlayerStats {
                 p.sustain -= dt;
                 return true;
             }
-            p.amount = (p.amount - p.decay * dt).clamp(0., p.limit);
+            p.amount = crate::clamp(p.amount - p.decay * dt, 0., p.limit);
             !(remove_inactive && p.amount == 0. && !p.persistent)
         });
-        self.set(StatId::Ahp, total.clamp(0., max), 0.);
+        self.set(StatId::Ahp, crate::clamp(total, 0., max), 0.);
     }
 
     /// PlayerStats.OnClassChanged in DefinedModules order.

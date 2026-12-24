@@ -1,11 +1,11 @@
 //! SCP-1344: Scp1344Item with its status machine, Scp1344NetworkHandler and
 //! the server side of Scp1344HumanXrayProvider, which feeds Scp1344Detected.
+use crate::{HashMap, HashSet};
 use super::effects::index::*;
 use super::{ItemType, World};
 use crate::roles::is_enemy;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::{HashMap, HashSet};
 
 pub(crate) const STATUS: &str = "InventorySystem.Items.Usables.Scp1344.Scp1344StatusMessage";
 /// WearableElements.Scp1344Goggles.

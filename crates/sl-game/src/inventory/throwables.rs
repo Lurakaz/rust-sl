@@ -1,6 +1,7 @@
 //! ThrowableItem and ThrowableNetworkHandler: begin, cancel and confirm
 //! requests, ServerThrow with the camera-relative launch vector, the throw
 //! audio broadcast and the pulled-pin drop in OnRemoved.
+use crate::HashMap;
 use crate::movement::bodies::Cue;
 use super::{pickups::Info, template, ItemType, World, INVENTORY};
 use crate::templates::Curve;
@@ -11,7 +12,6 @@ use rapier3d::{
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkReader, NetworkWriter};
-use std::collections::HashMap;
 
 const AUDIO: &str =
     "InventorySystem.Items.ThrowableProjectiles.ThrowableNetworkHandler+ThrowableItemAudioMessage";
@@ -184,7 +184,7 @@ pub(crate) struct Throwables {
     pub(super) time: f64,
     /// SnowballItem.StartCookingTimes and ThrownCooked, by serial.
     pub(super) cooking: HashMap<u16, f64>,
-    pub(super) cooked: std::collections::HashSet<u16>,
+    pub(super) cooked: crate::HashSet<u16>,
 }
 
 /// ThrowableNetworkHandler.GetLimitedVelocity.
@@ -354,7 +354,7 @@ impl World {
             .absolute(msg.position.0, msg.position.1.map(|v| f32::from(v) / 256.))
             .map_or(camera, Vector::from);
         let start: Vector<f32> =
-            Vector::from(std::array::from_fn(|i| claim[i].clamp(lo[i], hi[i])));
+            Vector::from(std::array::from_fn(|i| crate::clamp(claim[i], lo[i], hi[i])));
         let [x, y, z, w] = msg.rotation.map(|c| f32::from(c) / 127.);
         let q = Quaternion::new(w, x, y, z);
         let rotation = if q.norm_squared() > 1e-8 {

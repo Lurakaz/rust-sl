@@ -101,7 +101,7 @@ impl World {
                     let player = format!(
                         "player {} ({})",
                         self.player_id(*id).unwrap_or_default(),
-                        self.ra_nick(*id).nick.0.as_deref().unwrap_or_default()
+                        self.ra_nick(*id).name()
                     );
                     out.push(match text.is_empty() {
                         true => format!("{s} cleared {what} of {player}."),

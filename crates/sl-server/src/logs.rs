@@ -7,14 +7,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use tracing::field::{Field, Visit};
 
-/// Writes `ServerLogs/<port>/Round *.txt` off the game loop.
+/// Writes `ServerLogs/<port>/Round *.txt` and `Metrics/<port>/Round *.json` off the game loop.
 pub struct LogWriter {
     tx: Option<mpsc::Sender<LogOutput>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl LogWriter {
-    pub fn new(dir: PathBuf) -> Self {
+    /// `folder` is FileManager.GetAppFolder.
+    pub fn new(folder: PathBuf, port: u16) -> Self {
+        let dir = folder.join("ServerLogs").join(port.to_string());
+        let metrics = folder.join("Metrics").join(port.to_string());
         let (tx, rx) = mpsc::channel();
         let run = move || {
             let mut file: Option<std::fs::File> = None;
@@ -26,6 +29,9 @@ impl LogWriter {
                         Ok(())
                     }),
                     LogOutput::Line(line) => file.as_mut().map_or(Ok(()), |f| writeln!(f, "{line}")),
+                    LogOutput::Metrics { name, text } => {
+                        std::fs::create_dir_all(&metrics).and_then(|()| std::fs::write(metrics.join(name), text))
+                    }
                 };
                 if let Err(e) = result {
                     tracing::warn!("Failed to write the server logs: {e}");
@@ -84,18 +90,21 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ConsoleFeed {
 }
 
 #[test]
-fn the_writer_starts_one_file_per_round_and_the_feed_only_copies_when_followed() {
+fn the_writer_starts_files_per_round_and_the_feed_only_copies_when_followed() {
     use tracing_subscriber::layer::SubscriberExt;
     let dir = std::env::temp_dir().join(format!("sl-logs-{}-{}", std::process::id(), sl_netlib::time::utc_ticks()));
-    let writer = LogWriter::new(dir.clone());
+    let writer = LogWriter::new(dir.clone(), 7777);
     for output in ["1", "2"] {
         writer.write(LogOutput::Start(format!("Round {output}.txt")));
         writer.write(LogOutput::Line(format!("line {output}")));
     }
+    writer.write(LogOutput::Metrics { name: "Round 1.json".into(), text: "{}".into() });
     drop(writer);
     for round in ["1", "2"] {
-        assert_eq!(std::fs::read_to_string(dir.join(format!("Round {round}.txt"))).unwrap(), format!("line {round}\n"));
+        let path = dir.join(format!("ServerLogs/7777/Round {round}.txt"));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), format!("line {round}\n"));
     }
+    assert_eq!(std::fs::read_to_string(dir.join("Metrics/7777/Round 1.json")).unwrap(), "{}");
     std::fs::remove_dir_all(dir).unwrap();
 
     let (feed, rx) = ConsoleFeed::new();

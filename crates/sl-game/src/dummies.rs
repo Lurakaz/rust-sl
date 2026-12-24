@@ -2,6 +2,7 @@
 //!
 //! A dummy is a regular player prefab owned by a transport-less connection. Its
 //! synced user id is `ID_Dummy`, which every client maps to `ClientInstanceMode.Dummy`.
+use crate::{HashMap, HashSet};
 use crate::{
     join::Session,
     player,
@@ -9,7 +10,6 @@ use crate::{
     World,
 };
 use sl_core::Server;
-use std::collections::{HashMap, HashSet};
 
 mod actions;
 pub(crate) mod keys;

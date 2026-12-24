@@ -1,5 +1,6 @@
 //! The Chaos car of the Surface: ChaosCarAnimPlayer and the third person
 //! DrivableChaosCar, whose front bumper kills, plus the EscapeBarrier it opens.
+use crate::HashMap;
 use super::{
     geometry::{pose, Pose},
     tables, Behaviour, Vec3, World,
@@ -9,7 +10,7 @@ use rapier3d::prelude::{ColliderHandle, Point, Rotation, Vector};
 use serde::Deserialize;
 use sl_core::Server;
 use sl_mirror::{NetworkWriter, Result};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 /// The Surface room, the only one with an EscapeBarrier.
 pub(super) const ROOM: u32 = 391249;

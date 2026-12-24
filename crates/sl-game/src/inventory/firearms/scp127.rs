@@ -1,5 +1,6 @@
 //! SCP-127: Scp127TierManagerModule, Scp127MagazineModule, Scp127HumeModule
 //! and the tiers of its action and hitreg modules.
+use crate::HashMap;
 use super::{autosync, Ctx, Gun, ItemType, World, TIERS};
 use crate::{
     damage::{DamageHandler, Kind},
@@ -8,7 +9,6 @@ use crate::{
 };
 use serde::Deserialize;
 use sl_core::Server;
-use std::collections::HashMap;
 
 /// DeathTranslations.Scp127Bullets.
 pub(super) const TRANSLATION: u8 = 30;

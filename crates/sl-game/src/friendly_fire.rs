@@ -1,4 +1,5 @@
 //! FriendlyFireHandler and its four detectors.
+use crate::HashMap;
 use crate::{
     damage::{DamageHandler, Footprint, Kind},
     roles::RoleTypeId as Role,
@@ -7,7 +8,6 @@ use crate::{
 use sl_auth::bans::BanType;
 use sl_config::{FriendlyFireAction as Action, FriendlyFireDetector as Config};
 use sl_core::Server;
-use std::collections::HashMap;
 
 /// PlayerPermissions.FriendlyFireDetectorImmunity.
 const IMMUNITY: u64 = 1 << 27;

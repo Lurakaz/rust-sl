@@ -1,12 +1,12 @@
 //! SCP-1576: Scp1576Item with its transmission, Scp1576Pickup's horn position,
 //! the Scp1576 effect, Scp1576SpectatorWarningHandler and the validated voice
 //! receivers read by HumanVoiceModule.
+use crate::{HashMap, HashSet};
 use super::effects::index::*;
 use super::{pickups::Extra, usables, ItemType, World};
 use crate::roles::RoleTypeId;
 use sl_core::Server;
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::{HashMap, HashSet};
 
 const WARNING: &str = "InventorySystem.Items.Usables.Scp1576.Scp1576SpectatorWarningHandler+SpectatorWarningMessage";
 /// Scp1576Item.TransmissionDuration, UseCooldown, HornReturnSpeed,

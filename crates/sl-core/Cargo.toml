@@ -1,6 +1,6 @@
 [package]
 name = "sl-core"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Server-side Mirror runtime (NetworkServer, connections, identities) over sl-netlib"
@@ -9,6 +9,9 @@ description = "Server-side Mirror runtime (NetworkServer, connections, identitie
 sl-netlib = { path = "../sl-netlib" }
 sl-mirror = { path = "../sl-mirror" }
 tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [features]
 test-support = []

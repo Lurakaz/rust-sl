@@ -1,4 +1,5 @@
 //! SCP-049's call, sense and touch, plus SCP-049-2 spawn and bloodlust.
+use crate::HashSet;
 use super::{MovementEffect, PlayerId, PlayerRoleManager, Role, World};
 use crate::{
     damage::{DamageHandler, Footprint, Kind, KILL},
@@ -10,7 +11,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, WireWrite};
-use std::collections::HashSet;
 
 mod corpses;
 mod zombie;
@@ -257,7 +257,7 @@ impl World {
                 .is_some_and(|r| is_enemy(Role::Scp049.team(), r.role.team()))
                 && self.movement.active(target)
                 && !doc.tracking.is_ready(now);
-            if !valid || !self.validate_visibility(srv, id, target, None).0 {
+            if !valid || !self.validate_visibility(srv, id, target).0 {
                 self.lose_target(srv, id);
             }
         }

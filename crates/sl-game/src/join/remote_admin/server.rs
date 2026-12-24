@@ -19,7 +19,7 @@ impl World {
     /// Commands of both RemoteAdminCommandHandler and GameConsoleCommandHandler.
     /// `n` is None for the server console.
     pub(super) fn server_command(&mut self, srv: &mut Server, n: Option<u32>, command: &str, args: &[&str]) -> Option<Reply> {
-        let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+        let bits = self.sender_permissions(n);
         Some(match command {
             "nextround" => require(bits, &[CONSOLE]).map(|()| self.next_round_text()),
             "restartnextround" => require(bits, &[CONSOLE]).map(|()| self.restart_next_round()),
@@ -32,8 +32,10 @@ impl World {
             "redirect" => require(bits, &[CONSOLE]).and_then(|()| self.redirect_players(srv, args)),
             "subscribe" | "unsubscribe" => self.feed_command(n, bits, command, args),
             "quit" => {
-                if n.is_some() && !args.first().is_some_and(|a| a.eq_ignore_ascii_case("-y")) {
-                    return Some(Err("[WARNING] This command stops the entire server. It doesn't disconnect you from the server.\nTo confirm server shutdown add \"-y\" argument.".into()));
+                let query = self.query_sender().is_some();
+                if (n.is_some() || query) && !args.first().is_some_and(|a| a.eq_ignore_ascii_case("-y")) {
+                    let leave = if query { "\nTo disconnect from query use \"disconnect\" command." } else { "" };
+                    return Some(Err(format!("[WARNING] This command stops the entire server. It doesn't disconnect you from the server.\nTo confirm server shutdown add \"-y\" argument.{leave}")));
                 }
                 require(bits, &[CONSOLE]).map(|()| {
                     self.round.events.push(exit_action::SHUTDOWN);
@@ -57,10 +59,18 @@ impl World {
         if args.len() != 1 {
             return Err(format!("Usage: {command} <feed>\nAvailable feeds: console/log/all"));
         }
-        if command == "unsubscribe" {
+        let subscribe = command == "subscribe";
+        if subscribe {
+            require(bits, &[29])?;
+        }
+        if n.is_none() {
+            if let Some(reply) = self.query.feed(subscribe, args[0], require(bits, &[CONSOLE])) {
+                return reply;
+            }
+        }
+        if !subscribe {
             return self.logs.unsubscribe(n, args[0]);
         }
-        require(bits, &[29])?;
         self.logs.subscribe(n, args, require(bits, &[CONSOLE]))
     }
 
@@ -167,7 +177,7 @@ impl World {
             self.permissions.effective_group(s.user.as_deref()?, s.group_override.as_deref())
         });
         let power = match session {
-            None => u8::MAX,
+            None => self.sender_kick_power(None),
             Some(s) if s.global_kick => u8::MAX,
             Some(_) => group.map_or(0, |g| g.kick_power),
         };
@@ -175,7 +185,7 @@ impl World {
             None => "N/A".into(),
             Some(_) => group.map_or(0, |g| g.required_kick_power).to_string(),
         };
-        let bits = session.map_or(u64::MAX, |s| s.permissions);
+        let bits = self.sender_permissions(n);
         let mut text = format!("Your kick power: {power}\nKick power required to kick you: {required}\nYour permissions:");
         for (i, name) in permissions::NAMES.iter().enumerate() {
             let value = 1u64 << i;
@@ -188,7 +198,7 @@ impl World {
 
     /// Commands registered only by RemoteAdminCommandHandler.
     pub(super) fn remote_server_command(&self, srv: &Server, n: Option<u32>, command: &str, args: &[&str]) -> Option<Reply> {
-        let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+        let bits = self.sender_permissions(n);
         Some(match command {
             "wiki" => Ok("Wiki page has been opened.".into()),
             "ping" => self.ping_text(srv, n, bits, args),
@@ -208,7 +218,7 @@ impl World {
             return Some(reply);
         }
         if command == "config" {
-            let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+            let bits = self.sender_permissions(n);
             return Some(self.config_command(n, bits, args));
         }
         if SHARED.contains(&command.as_str()) {

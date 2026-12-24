@@ -1,5 +1,6 @@
 //! Scp1509Item, Scp1509Pickup, Scp1509RespawnEligibility and the respawn
 //! criteria: melee, the held Hume Shield and resurrecting spectators.
+use crate::{HashMap, HashSet};
 use crate::movement::bodies::Cue;
 use super::{firearms::autosync, melee::HitResult, ItemType, World};
 use crate::{
@@ -13,7 +14,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{NetworkReader, NetworkWriter};
-use std::collections::{HashMap, HashSet};
 
 /// Scp1509MessageType.
 pub(crate) mod msg {

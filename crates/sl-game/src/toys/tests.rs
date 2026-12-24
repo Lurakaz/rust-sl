@@ -5,6 +5,7 @@ use crate::{
     layout::geometry::{ATTACK, SCP_VISION},
     roles::RoleTypeId as Role,
     test_support::Lobby,
+    Game,
 };
 use sl_core::EntityStore;
 use sl_mirror::{messages::RpcMessage, NetworkMessage, NetworkReader};
@@ -89,6 +90,35 @@ async fn primitives_carry_their_arguments_and_collide() {
     }
     assert_eq!(html_color("#12345678").unwrap()[3], f32::from(0x78u8) / 255.);
     assert!(html_color("facade").is_none() && html_color("RED").is_some());
+}
+
+#[tokio::test]
+async fn no_scale_of_a_toy_ends_the_process() {
+    let (mut l, a) = admin(1).await;
+    l.world.spawn_host(&mut l.server);
+    let sizes = [0., -0., 1e-40, 1e-7, -1., 25., 1e10, -1e30, f32::MAX, f32::INFINITY, f32::NAN];
+    let frame = |l: &mut Lobby| {
+        l.server.begin_frame();
+        l.world.update(&mut l.server, 1. / 60.);
+        l.server.late_update(&mut l.world);
+    };
+    for (i, size) in sizes.into_iter().enumerate() {
+        for shape in 0..PRIMITIVES.len() as i32 {
+            for scale in [[size; 3], [size, 1., 1.], [1., size, sizes[(i + 1) % sizes.len()]]] {
+                let net = l.world.spawn_primitive(&mut l.server, a, shape, [1.; 4], u8::MAX, scale).unwrap();
+                l.world.layout.scene.raycast_hit(Default::default(), Vector::y(), MOVEMENT);
+                run(&mut l, a, &format!("destroytoy {net}"));
+            }
+        }
+        for asset in ORDER {
+            spawn(&mut l, a, &format!("{} {size} {size} {size} {size}", command_name(asset)));
+        }
+        for kind in ["Box", "Sphere", "Capsule"] {
+            spawn(&mut l, a, &format!("interactable {kind} {size} {size}"));
+        }
+        frame(&mut l);
+    }
+    frame(&mut l);
 }
 
 #[tokio::test]

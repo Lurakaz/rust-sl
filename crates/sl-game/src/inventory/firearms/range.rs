@@ -440,3 +440,26 @@ async fn spectators_learn_the_reserve_ammo_when_it_changes() {
     r.l.set_role(b, Role::Spectator);
     assert_eq!(r.l.outgoing(b, RESERVE).len(), 1);
 }
+
+#[tokio::test]
+async fn every_firearm_can_be_inspected() {
+    for &kind in ItemType::ALL {
+        let Some(def) = definition(kind).filter(|d| d.index("SimpleInspectorModule").is_some()) else {
+            continue;
+        };
+        let _ = def;
+        let mut r = Range::new(kind, 0).await;
+        for _ in 0..300 {
+            r.wait(1. / 60.);
+        }
+        r.l.drain();
+        r.command("SimpleInspectorModule", &[]);
+        assert_eq!(r.sent(1, "SimpleInspectorModule"), [[1]], "{kind:?}");
+        for _ in 0..60 {
+            r.wait(1. / 60.);
+        }
+        assert!(r.sent(1, "SimpleInspectorModule").is_empty(), "{kind:?} interrupted its inspection");
+        r.l.world.cmd_select_item(&mut r.l.server, r.a, 0);
+        assert_eq!(r.sent(1, "SimpleInspectorModule"), [[0]], "{kind:?}");
+    }
+}

@@ -1,5 +1,6 @@
 //! SCP-3114. Ragdoll references are Mirror NetworkBehaviours, player references
 //! are recyclable player IDs. Both are distinct from the enclosing subroutine ID.
+use crate::HashMap;
 use super::{MovementEffect, PlayerId, PlayerRoleManager, Role, World};
 use crate::{
     damage::{DamageHandler, Kind, Scp3114Attack},
@@ -10,7 +11,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, NetworkWriter, WireWrite};
-use std::collections::HashMap;
 
 const IDENTITY: &str = "Scp3114Identity";
 const DISGUISE: &str = "Scp3114Disguise";

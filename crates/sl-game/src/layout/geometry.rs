@@ -1,6 +1,7 @@
 //! Unity prefab shapes, shared across room instances and round resets.
 #[path = "glass.rs"]
 pub(crate) mod glass;
+use crate::HashMap;
 use super::{
     rigs::{Instance, Posed},
     Layout, Placed, Spawn, Vec3,
@@ -14,7 +15,7 @@ use rapier3d::{
     },
     prelude::*,
 };
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 pub(crate) const DEFAULT_LAYER: u128 = 1;
 const PLAYER_SOLID: u128 = 2;
@@ -56,29 +57,128 @@ pub(crate) struct Queries {
     simulation: std::cell::RefCell<Option<sl_physics::Simulation>>,
     tree: Qbvh<ColliderHandle>,
     workspace: QbvhUpdateWorkspace,
+    /// `tree` has yet to follow the colliders that moved.
+    stale: bool,
+    /// The triggers of every PitKiller and their bounds.
+    pits: Vec<(ColliderHandle, Aabb)>,
+    /// Changes when a region already streamed into `native` may miss a collider.
+    epoch: u64,
+    moved: Moved,
+}
+/// The colliders that moved lately, so that a player at rest far from them stays at rest.
+#[derive(Default)]
+struct Moved {
+    revision: u64,
+    /// Revisions before this one are forgotten.
+    horizon: u64,
+    recent: std::collections::VecDeque<(u64, Aabb)>,
+    /// Where each collider that ever moved was left.
+    placed: HashMap<ColliderHandle, (Pose, Aabb)>,
+}
+impl Moved {
+    const KEPT: usize = 1024;
+    /// Notes where a collider is. Returns whether it was elsewhere.
+    fn record(&mut self, h: ColliderHandle, c: &Collider) -> bool {
+        let now = (*c.position(), c.compute_aabb());
+        let before = self.placed.insert(h, now);
+        if before == Some(now) {
+            return false;
+        }
+        self.revision += 1;
+        let Some((_, before)) = before else {
+            // It left an unknown place.
+            self.horizon = self.revision;
+            self.recent.clear();
+            return true;
+        };
+        if self.recent.len() == Self::KEPT {
+            self.horizon = self.recent.pop_front().unwrap().0;
+        }
+        self.recent.push_back((self.revision, before.merged(&now.1)));
+        true
+    }
+    /// Whether nothing moved in `area` after a revision.
+    fn still(&self, since: u64, area: &Aabb) -> bool {
+        since >= self.horizon
+            && self.recent.iter().rev().take_while(|m| m.0 > since).all(|m| !m.1.intersects(area))
+    }
+}
+/// Query bits of a collider in the native scene, zero for the ones it never holds.
+fn native_mask(flags: u128) -> u32 {
+    let mut mask = (flags & (HITREG | VISION_BLOCKER | PLAYER_SOLID | INTERACTABLE)) as u32;
+    // Separate query bits prevent phase/SCP exceptions from leaking
+    // into another player's movement or a projectile sweep.
+    if flags & PLAYER_SOLID != 0 {
+        for (i, ignore) in [0, SCP_ONLY, PASSABLE, SCP_ONLY | PASSABLE].iter().enumerate() {
+            if flags & ignore == 0 {
+                mask |= 1 << (16 + i);
+            }
+        }
+    }
+    mask
 }
 impl Queries {
+    /// Epochs are unique among scenes: players outlive the map.
+    fn invalidate(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.epoch = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     pub(crate) fn update(&mut self, set: &ColliderSet) {
+        self.invalidate();
+        let pits = set.iter().filter(|(_, c)| c.user_data & PIT != 0);
+        self.pits = pits.map(|(h, c)| (h, c.compute_aabb())).collect();
+        self.moved.placed.clear();
+        self.stale = false;
         self.native.get_mut().take();
         self.simulation.get_mut().take();
         self.tree
             .clear_and_rebuild(set.iter().map(|(id, c)| (id, c.compute_aabb())), 0.);
     }
     fn update_incremental(&mut self, set: &ColliderSet, handles: &[ColliderHandle]) {
+        self.follow(set, handles);
+        self.settle(set);
+    }
+    /// Moves colliders everywhere but in the tree, which `settle` updates for
+    /// all of them at once: rebalancing it takes longer than anything else here.
+    fn follow(&mut self, set: &ColliderSet, handles: &[ColliderHandle]) {
+        let mut missing = false;
         for &h in handles {
+            let c = &set[h];
+            if c.user_data & PIT != 0 {
+                self.pits.retain(|pit| pit.0 != h);
+                self.pits.push((h, c.compute_aabb()));
+            }
+            // Animators at the end of a clip keep posing the same leaves.
+            if !self.moved.record(h, c) {
+                continue;
+            }
+            self.stale = true;
             if let Some(scene) = self.native.get_mut() {
-                scene.relocate(h, &set[h]);
+                // A collider without an actor may enter a streamed region.
+                let mask = native_mask(c.user_data);
+                if !scene.relocate(h, c) && mask != 0 && c.user_data & OPEN == 0 {
+                    missing |= !scene.insert(h, c, mask);
+                }
             }
             if let Some(simulation) = self.simulation.get_mut() {
-                simulation.relocate(h, &set[h]);
+                simulation.relocate(h, c);
             }
             self.tree.pre_update_or_insert(h);
         }
-        self.tree
-            .refit(0., &mut self.workspace, |h| set[*h].compute_aabb());
-        self.tree.rebalance(0., &mut self.workspace);
+        if missing {
+            self.invalidate();
+        }
+    }
+    fn settle(&mut self, set: &ColliderSet) {
+        if std::mem::take(&mut self.stale) {
+            self.tree
+                .refit(0., &mut self.workspace, |h| set[*h].compute_aabb());
+            self.tree.rebalance(0., &mut self.workspace);
+        }
     }
     fn evict(&mut self, handle: ColliderHandle) {
+        self.invalidate();
+        self.moved.placed.remove(&handle);
         if let Some(scene) = self.native.get_mut() {
             scene.evict(handle);
         }
@@ -92,13 +192,14 @@ impl Queries {
         stack: &mut Vec<u32>,
         mut callback: impl FnMut(&ColliderHandle) -> bool,
     ) {
+        debug_assert!(!self.stale, "query before `Scene::settle`");
         self.tree.traverse_depth_first_with_stack(
             &mut BoundingVolumeIntersectionsVisitor::new(bounds, &mut callback),
             stack,
         );
     }
 }
-#[derive(Default)]
+/// The queries of one player, or of the scene itself.
 pub(crate) struct Scratch {
     tree: Vec<u32>,
     mesh: Vec<u32>,
@@ -108,7 +209,60 @@ pub(crate) struct Scratch {
     count: usize,
     /// A passable door leaf found while its door is still shut.
     pub(crate) shut: Option<ColliderHandle>,
+    streamed: Streamed,
+    /// What is under the player this step, once `sweep` looked for it.
+    ground: Option<Ground>,
+    /// Identifies the player's CharacterController in the native scene.
+    owner: u64,
+    rest: Option<Rest>,
 }
+impl Default for Scratch {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self {
+            tree: Vec::new(),
+            mesh: Vec::new(),
+            ignored: [None; 32],
+            count: 0,
+            shut: None,
+            streamed: Streamed::default(),
+            ground: None,
+            owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            rest: None,
+        }
+    }
+}
+/// A sphere cast straight down.
+struct Ground {
+    start: Vector<f32>,
+    radius: f32,
+    reach: f32,
+    hit: Option<sl_physics::Contact>,
+}
+impl Ground {
+    /// Whether it answers the support cast of a move.
+    fn covers(&self, m: &sl_physics::CapsuleMove) -> bool {
+        self.start == m.center && self.radius == m.radius && self.reach >= m.height * 0.5 - m.radius + m.skin
+    }
+}
+/// A capsule the ground stopped from falling, and the state of the scene then.
+struct Rest {
+    center: Vector<f32>,
+    /// Height, radius, skin, step and slope.
+    size: [f32; 5],
+    filters: u32,
+    epoch: u64,
+    revision: u64,
+}
+/// How far a capsule at rest may drift by rounding, in meters.
+const REST_DRIFT: f32 = 1e-4;
+/// A region whose colliders are all in the native scene of an epoch.
+#[derive(Default)]
+pub(crate) struct Streamed(Option<(Aabb, u64)>);
+/// How far beyond a player's queries their region reaches, in meters.
+const STREAM_MARGIN: f32 = 1.5;
+/// PxControllerCollisionFlag::eCOLLISION_DOWN.
+pub(crate) const DOWN: u8 = 4;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CollisionModifiers {
     pub scp: bool,
@@ -194,6 +348,10 @@ impl Scratch {
     pub fn restore_colliders(&mut self) {
         self.count = 0;
     }
+    /// Forgets the ground of the previous step.
+    pub fn begin_step(&mut self) {
+        self.ground = None;
+    }
 
     // Reuse both traversal stacks. The default best-first visitor allocates
     // a fresh priority queue for each sweep, including nested mesh queries.
@@ -221,9 +379,13 @@ impl Scratch {
             .compute_swept_aabb(&at, &Pose::from_parts((start + motion).into(), at.rotation))
             .loosened(skin);
         if let Some(ball) = shape.as_ball() {
-            if let Some(hit) = scene.native(bounds, |px| {
-                px.sphere_cast(start, ball.radius + skin, motion, PLAYER_SOLID as u32)
+            let radius = ball.radius + skin;
+            if let Some(hit) = scene.native_near(&mut self.streamed, bounds, |px| {
+                px.sphere_cast(start, radius, motion, PLAYER_SOLID as u32)
             }) {
+                if motion.y < 0. && motion.x == 0. && motion.z == 0. {
+                    self.ground = Some(Ground { start, radius, reach: -motion.y, hit });
+                }
                 // Resolve initial overlap with signed witness separation. Some
                 // PhysX geometries return zero MTD even for deep contacts.
                 match hit {
@@ -347,6 +509,22 @@ impl Reader {
     }
 }
 
+/// Shapes with this many triangles take PhysX several milliseconds to cook.
+const LARGE_MESH: usize = 4000;
+
+/// Cooks the large meshes of the facility in the background. Otherwise the
+/// first player to come near one of them holds up the frame.
+pub fn prepare_physics() {
+    std::thread::spawn(|| {
+        for ShapeRecord { shape, .. } in library().prefabs.values().flatten() {
+            let faces = shape.as_trimesh().map_or(0, |mesh| mesh.indices().len());
+            if faces >= LARGE_MESH || shape.as_heightfield().is_some() {
+                sl_physics::prepare(shape);
+            }
+        }
+    });
+}
+
 // geometry.py stores offsets relative to the end of the variable-length record table.
 fn library() -> &'static Library {
     static DATA: OnceLock<Library> = OnceLock::new();
@@ -355,7 +533,7 @@ fn library() -> &'static Library {
         assert_eq!(r.take(), *b"SLG4", "unsupported collider format");
         let [contact_offset] = r.floats();
         assert!(contact_offset.is_finite() && contact_offset > 0.);
-        let mut names: HashMap<_, Vec<_>> = HashMap::new();
+        let mut names: HashMap<_, Vec<_>> = HashMap::default();
         for _ in 0..r.number() {
             let key = r.number();
             let len = u16::from_le_bytes(r.take()) as usize;
@@ -391,8 +569,8 @@ fn library() -> &'static Library {
             };
             records.push((key, flags, wall, tag, rig, local, offset, n, size));
         }
-        let mut meshes = HashMap::new();
-        let mut result: HashMap<u32, Vec<ShapeRecord>> = HashMap::new();
+        let mut meshes = HashMap::default();
+        let mut result: HashMap<u32, Vec<ShapeRecord>> = HashMap::default();
         for (key, flags, wall, tag, rig, mut local, offset, n, [x, y, z]) in records {
             let mut blob = Reader(&r.0[offset..]);
             let shape = match tag {
@@ -559,6 +737,7 @@ impl Scene {
         }
     }
     /// Moves the colliders under an Animator placed at `slot` to its pose.
+    /// Queries see it after `settle`.
     pub(super) fn animate(&mut self, slot: &Slot, root: &Pose, posed: &Posed) {
         let Some(parts) = self.rigged.get(slot) else {
             return;
@@ -579,7 +758,10 @@ impl Scene {
             self.colliders[part.handle].set_position(pose);
             handles.push(part.handle);
         }
-        self.queries.update_incremental(&self.colliders, &handles);
+        self.queries.follow(&self.colliders, &handles);
+    }
+    pub(super) fn settle(&mut self) {
+        self.queries.settle(&self.colliders);
     }
     /// Object.Instantiate of a prefab into the running scene.
     pub(super) fn instantiate(&mut self, key: u32, root: Pose) -> Vec<ColliderHandle> {
@@ -664,6 +846,7 @@ impl Scene {
         for &h in handles {
             self.queries.evict(h);
             self.queries.tree.remove(h);
+            self.queries.pits.retain(|pit| pit.0 != h);
             self.colliders.remove(h, &mut islands, &mut bodies, false);
         }
     }
@@ -720,17 +903,16 @@ impl Scene {
     pub(crate) fn pits(&self, center: Vec3, half: f32, radius: f32) -> Vec<ColliderHandle> {
         let capsule = Capsule::new_y((half - radius).max(0.), radius);
         let at = Pose::translation(center[0], center[1], center[2]);
-        let mut found = Vec::new();
-        self.queries.visit(&capsule.compute_aabb(&at), &mut self.ray_scratch.borrow_mut().tree, |h| {
-            let c = &self.colliders[*h];
-            if c.user_data & PIT != 0
-                && rapier3d::parry::query::intersection_test(&at, &capsule, c.position(), c.shape()).unwrap_or(false)
-            {
-                found.push(*h);
+        let bounds = capsule.compute_aabb(&at);
+        let touched = self.queries.pits.iter().filter(|(h, area)| {
+            if !area.intersects(&bounds) {
+                return false;
             }
-            true
+            let c = &self.colliders[*h];
+            c.user_data & PIT != 0
+                && rapier3d::parry::query::intersection_test(&at, &capsule, c.position(), c.shape()).unwrap_or(false)
         });
-        found
+        touched.map(|&(h, _)| h).collect()
     }
     #[cfg(test)]
     pub(crate) fn pit_centers(&self) -> Vec<(ColliderHandle, Vec3)> {
@@ -841,34 +1023,44 @@ impl Scene {
     fn native<T>(&self, bounds: Aabb, run: impl FnOnce(&mut sl_physics::Scene) -> T) -> Option<T> {
         let mut native = self.queries.native.borrow_mut();
         let px = native.get_or_insert_with(Default::default);
+        self.stream_native(px, &bounds).then(|| run(px))
+    }
+    /// `native` for the queries around one player, which mostly stay in the same region.
+    fn native_near<T>(
+        &self,
+        streamed: &mut Streamed,
+        bounds: Aabb,
+        run: impl FnOnce(&mut sl_physics::Scene) -> T,
+    ) -> Option<T> {
+        let mut native = self.queries.native.borrow_mut();
+        let px = native.get_or_insert_with(Default::default);
+        let epoch = self.queries.epoch;
+        if !streamed.0.is_some_and(|(region, at)| at == epoch && region.contains(&bounds)) {
+            let region = bounds.loosened(STREAM_MARGIN);
+            streamed.0 = self.stream_native(px, &region).then_some((region, epoch));
+            // A shape that cannot be cooked only matters near the query.
+            if streamed.0.is_none() && !self.stream_native(px, &bounds) {
+                return None;
+            }
+        }
+        Some(run(px))
+    }
+    fn stream_native(&self, px: &mut sl_physics::Scene, bounds: &Aabb) -> bool {
         let mut complete = true;
         self.queries
-            .visit(&bounds, &mut self.ray_scratch.borrow_mut().tree, |h| {
+            .visit(bounds, &mut self.ray_scratch.borrow_mut().tree, |h| {
                 let c = &self.colliders[*h];
-                let flags = c.user_data;
-                if flags & OPEN != 0 {
+                if c.user_data & OPEN != 0 {
                     return true;
                 }
-                let mut mask = (flags & (HITREG | VISION_BLOCKER | PLAYER_SOLID | INTERACTABLE)) as u32;
-                // Separate query bits prevent phase/SCP exceptions from leaking
-                // into another player's movement or a projectile sweep.
-                if flags & PLAYER_SOLID != 0 {
-                    for (i, ignore) in [0, SCP_ONLY, PASSABLE, SCP_ONLY | PASSABLE]
-                        .iter()
-                        .enumerate()
-                    {
-                        if flags & ignore == 0 {
-                            mask |= 1 << (16 + i);
-                        }
-                    }
-                }
+                let mask = native_mask(c.user_data);
                 if mask != 0 && !px.insert(*h, c, mask) {
                     tracing::debug!(target:"fpc", ?h, "PhysX shape unavailable, using fallback");
                     complete = false;
                 }
                 complete
             });
-        complete.then(|| run(px))
+        complete
     }
 
     /// The rigidbody simulation, created empty after a scene rebuild.
@@ -891,8 +1083,10 @@ impl Scene {
         });
     }
 
+    /// CharacterController.Move of the player `scratch` belongs to.
     pub(crate) fn move_capsule(
         &self,
+        scratch: &mut Scratch,
         m: &sl_physics::CapsuleMove,
         filters: CollisionModifiers,
     ) -> Option<(Vector<f32>, u8)> {
@@ -901,8 +1095,27 @@ impl Scene {
         let bounds = Aabb::new(from.inf(&to), from.sup(&to))
             .loosened(m.height * 0.5 + m.skin + m.step + m.motion.norm());
         let i = u32::from(filters.scp) | (u32::from(filters.phase) << 1);
-        self.native(bounds, |px| px.move_capsule(m, 1 << (16 + i)))
-            .flatten()
+        let size = [m.height, m.radius, m.skin, m.step, m.slope];
+        let falling = m.motion.x == 0. && m.motion.z == 0. && m.motion.y < 0.;
+        let (epoch, moved) = (self.queries.epoch, &self.queries.moved);
+        if let Some(rest) = scratch.rest.as_mut().filter(|r| {
+            falling
+                && (r.size, r.filters, r.epoch) == (size, i, epoch)
+                && (r.center - m.center).norm_squared() <= REST_DRIFT * REST_DRIFT
+                && moved.still(r.revision, &bounds)
+        }) {
+            rest.revision = moved.revision;
+            return Some((rest.center, DOWN));
+        }
+        // The solid mask of players without filters is the one of `Scratch::sweep`.
+        let ground = scratch.ground.take().filter(|g| i == 0 && g.covers(m)).map(|g| g.hit);
+        let owner = scratch.owner;
+        let (center, flags) = self
+            .native_near(&mut scratch.streamed, bounds, |px| px.move_capsule(owner, m, 1 << (16 + i), ground))
+            .flatten()?;
+        let rests = falling && flags == DOWN && (center - m.center).norm_squared() <= REST_DRIFT * REST_DRIFT;
+        scratch.rest = rests.then_some(Rest { center, size, filters: i, epoch, revision: moved.revision });
+        Some((center, flags))
     }
 
     pub(crate) fn obstructed(&self, from: Vec3, to: Vec3, mask: u128) -> bool {
@@ -1135,7 +1348,7 @@ impl Layout {
         if let Some(room) = self.rooms.iter().find(|r| r.key == super::surface::ROOM) {
             self.surface.place(room.pose(), |key, at| scene.movable(key, at));
         }
-        let mut leaves = HashMap::new();
+        let mut leaves = HashMap::default();
         for spawn in &mut self.stream {
             let root = if spawn.asset >= 100000 {
                 pose(spawn.position, spawn.rotation)
@@ -1370,6 +1583,7 @@ fn native_controller_walks_hcz_server_room_stair_slope() {
     let (sin, cos) = 37.7_f32.to_radians().sin_cos();
     let mut center = vector![-1.437 + sin * 0.5675, -3.435 + cos * 0.5675 + 0.54, -5.602];
     let start = center;
+    let mut scratch = Scratch::default();
     for _ in 0..20 {
         let step = sl_physics::CapsuleMove {
             center,
@@ -1383,7 +1597,7 @@ fn native_controller_walks_hcz_server_room_stair_slope() {
             dt: 1. / 60.,
         };
         let (next, flags) = scene
-            .move_capsule(&step, CollisionModifiers::default())
+            .move_capsule(&mut scratch, &step, CollisionModifiers::default())
             .unwrap();
         assert_ne!(flags & 4, 0, "{center:?} -> {next:?}");
         center = next;
@@ -1417,4 +1631,112 @@ fn native_queries_observe_door_changes_and_chamber_relocation() {
     scene.queries.update_incremental(&scene.colliders, &[h]);
     assert!(!blocked(&scene));
     assert!(scene.check_sphere([5., 0., 0.], 0.1));
+}
+
+#[test]
+fn a_kept_controller_moves_like_a_new_one() {
+    use crate::roles::RoleTypeId as Role;
+    const ROLES: [Role; 6] =
+        [Role::ClassD, Role::Scientist, Role::FacilityGuard, Role::NtfSergeant, Role::Scp049, Role::Scp173];
+    let mut map = Layout::generate(1);
+    map.build_scene();
+    let mut rng = crate::unity_random::UnityRandom::seed(7);
+    let spawns: Vec<Vector<f32>> =
+        (0..36).map(|i| map.spawn_with(ROLES[i % ROLES.len()], &mut rng).unwrap().0.into()).collect();
+    let scene = &map.scene;
+    let (mut kept_time, mut new_time) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    let (mut grounded, mut blocked, mut strayed) = (0, 0, 0);
+    for (i, spawn) in spawns.into_iter().enumerate() {
+        let mut center = spawn;
+        let mut kept = Scratch::default();
+        for tick in 0..600 {
+            // A walk that turns, crouches, steps over things and changes its filters.
+            let angle = i as f32 + (tick / 40) as f32 * 1.9;
+            let phase = CollisionModifiers { scp: i % 6 >= 4, phase: tick % 200 >= 150 };
+            let step = sl_physics::CapsuleMove {
+                center,
+                motion: vector![angle.sin() * 0.08, -10. / 60., angle.cos() * 0.08],
+                radius: 0.36,
+                height: 1.8 - 0.01 * (tick % 90) as f32,
+                step: 0.22,
+                skin: 0.06,
+                slope: 45.,
+                min_move: 0.001,
+                dt: 1. / 60.,
+            };
+            let start = std::time::Instant::now();
+            let (next, flags) = scene.move_capsule(&mut kept, &step, phase).unwrap();
+            let middle = std::time::Instant::now();
+            let (expected, expected_flags) = scene.move_capsule(&mut Scratch::default(), &step, phase).unwrap();
+            new_time += middle.elapsed();
+            kept_time += middle - start;
+            // A kept controller tests the triangle it touched last first, which
+            // may settle a tie between equally close ones differently.
+            let gap = (next - expected).norm();
+            assert!(gap < 0.02, "{i} {tick}: {next:?} {expected:?}");
+            strayed += u32::from(gap > 1e-4 || flags != expected_flags);
+            grounded += u32::from(flags & DOWN != 0);
+            blocked += u32::from(flags & 1 != 0);
+            center = next;
+        }
+    }
+    // PxControllerCollisionFlag::eCOLLISION_SIDES is 1.
+    assert!(grounded > 36 * 500 && blocked > 36 * 20, "{grounded} {blocked}");
+    assert!(strayed <= 20, "{strayed}");
+    eprintln!("kept {kept_time:?}, new {new_time:?}, {strayed} strayed");
+}
+
+#[test]
+fn a_player_at_rest_notices_what_moves_nearby() {
+    let mut scene = Scene::default();
+    let mut slab = |x: f32, y: f32| {
+        scene.colliders.insert(ColliderBuilder::cuboid(1., 0.5, 1.).translation(vector![x, y, 0.]).user_data(PLAYER_SOLID))
+    };
+    let (platform, far) = (slab(0., 2.), slab(50., 0.));
+    slab(0., -5.);
+    scene.queries.update(&scene.colliders);
+    let mut player = Scratch::default();
+    let mut center = vector![0., 3.5, 0.];
+    let mut fall = |scene: &Scene, ticks: u32| {
+        for _ in 0..ticks {
+            let step = sl_physics::CapsuleMove {
+                center,
+                motion: vector![0., -10. / 60., 0.],
+                radius: 0.36,
+                height: 1.8,
+                step: 0.22,
+                skin: 0.06,
+                slope: 45.,
+                min_move: 0.001,
+                dt: 1. / 60.,
+            };
+            center = scene.move_capsule(&mut player, &step, CollisionModifiers::default()).unwrap().0;
+        }
+        (center.y, player.rest.as_ref().map(|r| r.revision))
+    };
+    let shift = |scene: &mut Scene, h: ColliderHandle, by: Vector<f32>| {
+        let to = scene.colliders[h].translation() + by;
+        scene.colliders[h].set_translation(to);
+        scene.queries.update_incremental(&scene.colliders, &[h]);
+    };
+    let (standing, rest) = fall(&scene, 20);
+    assert!((standing - 3.46).abs() < 0.01 && rest.is_some(), "{standing}");
+    // Something far away does not disturb the rest, except by leaving a place nobody knew.
+    for _ in 0..3 {
+        shift(&mut scene, far, vector![0.1, 0., 0.]);
+        let (y, rest) = fall(&scene, 1);
+        assert_eq!((y, rest), (standing, Some(scene.queries.moved.revision)));
+    }
+    // Neither does posing it where it already was.
+    shift(&mut scene, far, vector![0., 0., 0.]);
+    assert_eq!(fall(&scene, 1), (standing, rest.map(|r| r + 3)));
+    shift(&mut scene, platform, vector![0., -0.5, 0.]);
+    assert!((fall(&scene, 20).0 - standing + 0.5).abs() < 0.01);
+    shift(&mut scene, platform, vector![0., 0.05, 0.]);
+    shift(&mut scene, platform, vector![0., -0.55, 0.]);
+    assert!((fall(&scene, 20).0 - standing + 1.).abs() < 0.01);
+    // A destroyed leaf stops holding whoever stands on it.
+    scene.colliders[platform].user_data |= OPEN;
+    scene.queries.evict(platform);
+    assert!(fall(&scene, 60).0 < standing - 6.);
 }

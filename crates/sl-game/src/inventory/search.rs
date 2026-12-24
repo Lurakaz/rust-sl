@@ -1,5 +1,6 @@
 //! SearchCoordinator, SearchSessionPipe, the SearchRequest/SearchSession/
 //! SearchInvalidation messages and the pickup search completors.
+use crate::HashMap;
 use super::{
     pickups::{Extra, Info},
     template, AddReason, World, CATEGORY_AMMO, CATEGORY_ARMOR, MAX_SLOTS,
@@ -7,7 +8,6 @@ use super::{
 use crate::hints::Hint;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::HashMap;
 
 pub const SESSION: &str = "InventorySystem.Searching.SearchSession";
 pub const INVALIDATION: &str = "InventorySystem.Searching.SearchInvalidation";

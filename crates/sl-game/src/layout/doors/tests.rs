@@ -282,11 +282,10 @@ async fn keycard_door_denies_then_opens_with_a_card() {
     l.world.interact(&mut l.server, a, primary.0, collider);
     assert!(l.world.doors.list[i].vars.target);
     // KeycardItem.OnUsed: AutosyncMessage(serial, type, [OnKeycardUsed, true]).
-    let mut used = permissions::keycard_used_message(ItemType::KeycardO5, serial, true)
-        .as_slice()
-        .to_vec();
+    let sent = l.outgoing(a, "InventorySystem.Items.Autosync.AutosyncMessage");
+    assert_eq!(sent.len(), 1);
     assert_eq!(
-        used[2..],
+        sent[0][2..],
         [
             serial.to_le_bytes()[0],
             serial.to_le_bytes()[1],
@@ -296,8 +295,6 @@ async fn keycard_door_denies_then_opens_with_a_card() {
             1
         ]
     );
-    let sent = l.outgoing(a, "InventorySystem.Items.Autosync.AutosyncMessage");
-    assert_eq!(sent, [std::mem::take(&mut used)]);
     // TargetState dirty bit 1, then the BreakableDoor level with the same mask.
     let mut expected = vec![0; 8];
     expected.extend(1u64.to_le_bytes());
@@ -711,7 +708,7 @@ async fn blast_doors_close_their_colliders() {
             l.world.update_blast_doors(DT);
         }
         let scene = &l.world.layout.scene;
-        scene.colliders.iter().map(|(h, c)| (h, *c.translation())).collect::<std::collections::HashMap<_, _>>()
+        scene.colliders.iter().map(|(h, c)| (h, *c.translation())).collect::<crate::HashMap<_, _>>()
     };
     let open = positions(&mut l, false);
     let shut = positions(&mut l, true);
@@ -731,9 +728,10 @@ async fn a_surface_pass_works_once_and_vanishes() {
     w.cmd_select_item(&mut l.server, a, serial);
     let (ok, callback) = w.door_permissions(a, gate);
     assert!(ok);
-    w.permission_used(&mut l.server, callback, false);
+    let requester = w.door_requester(gate);
+    w.permission_used(&mut l.server, callback, false, &requester);
     assert!(w.door_permissions(a, gate).0);
-    w.permission_used(&mut l.server, callback, true);
+    w.permission_used(&mut l.server, callback, true, &requester);
     assert!(!w.door_permissions(a, gate).0);
     w.update_kept_items(&mut l.server, 2.3);
     assert!(w.inventory(a).unwrap().items.get(serial).is_some());
@@ -806,4 +804,119 @@ async fn a_thrown_keycard_presses_the_button_it_hits() {
     assert!(!throw(&mut l, ItemType::KeycardO5));
     l.world.door_set_locks(i, 0);
     assert!(throw(&mut l, ItemType::KeycardO5));
+}
+
+/// World::update_doors for one door only.
+fn step_door(l: &mut Lobby, i: usize) {
+    l.world.update_door(i, DT);
+    l.world.animate_door(i, DT);
+    l.world.layout.scene.settle();
+    l.world.refresh_door_collision(i);
+}
+/// A lobby whose first player stands in an open, idle HCZ BulkDoor.
+async fn bulk_door(role: Role, crush_players: bool) -> (Lobby, u32, usize) {
+    let config = sl_config::GameConfig { spawn_protect_enabled: false, crush_players, ..Default::default() };
+    let mut l = Lobby::new(1, config).await;
+    l.world.generate_layout(&mut l.server, 1);
+    let a = l.players[0];
+    l.set_role(a, role);
+    let i = l.world.doors.list.iter().position(|d| d.cfg.crusher.is_some()).unwrap();
+    l.world.door_set_target(i, true);
+    // DoorVariant._existenceCooldown, then the opening.
+    for _ in 0..800 {
+        step_door(&mut l, i);
+    }
+    assert_eq!(l.world.doors.exact(i), 1.);
+    let at = l.world.doors.list[i].position + Vector::y();
+    l.server.identity_mut(a).unwrap().position = at.coords.into();
+    l.drain();
+    (l, a, i)
+}
+/// Runs the door and the hazards, returning how often the DeathCollider was on.
+fn crush(l: &mut Lobby, i: usize, seconds: f32) -> usize {
+    let ids = l.world.hub_ids();
+    let mut enabled = 0;
+    for _ in 0..(seconds / DT).round() as usize {
+        step_door(l, i);
+        enabled += usize::from(l.world.doors.crushing(i));
+        l.world.update_hazards(&mut l.server, &ids, DT);
+    }
+    enabled
+}
+fn role(l: &Lobby, id: u32) -> Role {
+    l.world.current_role(id).unwrap().role
+}
+fn health(l: &Lobby, id: u32) -> f32 {
+    l.world.stats(id).unwrap().cur(crate::stats::StatId::Health)
+}
+
+#[tokio::test]
+async fn a_closing_gate_crushes_a_human() {
+    let (mut l, a, i) = bulk_door(Role::ClassD, true).await;
+    // Neither the open gate nor the start of its closing hurts.
+    assert_eq!(crush(&mut l, i, 0.5), 0);
+    l.world.door_set_target(i, false);
+    let mut steps = 0;
+    while crush(&mut l, i, DT) == 0 {
+        assert_eq!(role(&l, a), Role::ClassD);
+        steps += 1;
+        assert!(steps < 500);
+    }
+    assert_eq!(role(&l, a), Role::Spectator);
+    let conn = l.conn(a);
+    let reason = b"Reason: Crushed.";
+    let mut told = false;
+    while let Some(m) = l.server.pop_outgoing(conn, RELIABLE) {
+        told |= m.windows(reason.len()).any(|w| w == reason);
+    }
+    assert!(told);
+}
+
+#[tokio::test]
+async fn a_closing_gate_hurts_scps_once_but_spares_scp106() {
+    let (mut l, a, i) = bulk_door(Role::Scp0492, true).await;
+    let before = health(&l, a);
+    l.world.door_set_target(i, false);
+    assert!(crush(&mut l, i, 10.) > 1);
+    assert_eq!((role(&l, a), before - health(&l, a)), (Role::Scp0492, 200.));
+    // The next closing enters the trigger again.
+    l.world.door_set_target(i, true);
+    crush(&mut l, i, 10.);
+    assert_eq!(before - health(&l, a), 200.);
+
+    let (mut l, a, i) = bulk_door(Role::Scp106, true).await;
+    let before = health(&l, a);
+    l.world.door_set_target(i, false);
+    assert!(crush(&mut l, i, 10.) > 1);
+    assert_eq!((role(&l, a), health(&l, a)), (Role::Scp106, before));
+}
+
+#[tokio::test]
+async fn opening_shut_and_pried_gates_do_not_crush() {
+    let (mut l, a, i) = bulk_door(Role::ClassD, true).await;
+    let inside = l.server.identity(a).unwrap().position;
+    l.server.identity_mut(a).unwrap().position = [0., 5000., 0.];
+    l.world.door_set_target(i, false);
+    assert!(crush(&mut l, i, 10.) > 1);
+    l.server.identity_mut(a).unwrap().position = inside;
+    assert_eq!(crush(&mut l, i, 1.), 0);
+    l.world.door_set_target(i, true);
+    assert_eq!(crush(&mut l, i, 10.), 0);
+    assert_eq!(l.world.doors.exact(i), 1.);
+    // PryableDoor.IsBeingPried for the whole closing.
+    let d = &mut l.world.doors.list[i];
+    (d.pried, d.pry_cooldown) = (true, 60.);
+    l.world.door_set_target(i, false);
+    assert_eq!(crush(&mut l, i, 10.), 0);
+    assert!(l.world.doors.exact(i) < 0.035);
+    assert_eq!(role(&l, a), Role::ClassD);
+}
+
+#[tokio::test]
+async fn crush_players_disables_the_crusher() {
+    let (mut l, a, i) = bulk_door(Role::ClassD, false).await;
+    l.world.door_set_target(i, false);
+    crush(&mut l, i, 10.);
+    assert!(l.world.doors.exact(i) < 0.035);
+    assert_eq!(role(&l, a), Role::ClassD);
 }

@@ -509,7 +509,7 @@ impl World {
             } else if let Some(camera) = self.camera_position(from) {
                 crate::tesla::distance(camera, srv.identity(to)?.position) <= 110.
             } else {
-                self.validate_visibility(srv, to, from, None).0
+                self.validate_visibility(srv, to, from).0
             };
             // Radio playback also mixes local speech. Keep that path for nearby non-owners.
             // LandlineCallManager.GetConnectionBetweenPlayers opens proximity
@@ -572,10 +572,10 @@ impl World {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{test_support::Lobby, Game};
-    fn audio(l: &mut Lobby, id: u32) -> Vec<Vec<u8>> {
+    pub(crate) fn audio(l: &mut Lobby, id: u32) -> Vec<Vec<u8>> {
         let conn = l.conn(id);
         let mut frames = vec![];
         while let Some(bytes) = l.server.pop_outgoing(conn, UNRELIABLE) {

@@ -1,13 +1,13 @@
 //! Scp079RewardManager with Scp079TierManager.ServerGrantExperience, and the
 //! static reward listeners: TerminationRewards, HumanBlockingRewards and
 //! TeammateProtectionRewards.
+use crate::HashMap;
 use super::{Recipients, Role, Server, World};
 use crate::{
     damage::{DamageHandler, Kind},
     layout::doors::lock,
     roles::Team,
 };
-use std::collections::HashMap;
 
 const TIER: &str = "Scp079TierManager";
 /// Scp079TierManager.AbsoluteThresholds: `_levelupThresholds` [100, 170, 250, 500] accumulated.

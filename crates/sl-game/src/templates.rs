@@ -1,8 +1,9 @@
 //! Role templates from data/roles.json: health, ragdoll prefabs, Hume Shield
 //! controllers and subroutine order, as PlayerRoleLoader resolves them.
+use crate::HashMap;
 use crate::{roles::RoleTypeId, Holiday};
 use serde::Deserialize;
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 pub(crate) struct Ragdoll {

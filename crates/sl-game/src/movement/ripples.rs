@@ -9,6 +9,7 @@
 //! AudioModule.OnSoundPlayed, which a dedicated server raises only for
 //! viewmodels it never has, so its RPC is never sent either (and
 //! Scp939VisibilityController._lastShotSound stays empty).
+use crate::HashMap;
 use super::{Role, World};
 use crate::{
     inventory::{effects::index::INVISIBLE, ItemType},
@@ -17,7 +18,7 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::NetworkWriter;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 const FOOTSTEP: &str = "FootstepRippleTrigger";
 const SURFACE: &str = "SurfaceRippleTrigger";
@@ -579,8 +580,8 @@ mod tests {
         let at = l.server.identity(dog).unwrap().position;
         l.server.identity_mut(human).unwrap().position = [at[0] + 20., at[1], at[2]];
         l.world.movement.observers.clear();
-        assert!(!l.world.validate_visibility(&l.server, dog, human, None).0);
+        assert!(!l.world.validate_visibility(&l.server, dog, human).0);
         l.world.sessions.get_mut(&human).unwrap().voice.talk(l.server.local_time() + 10.);
-        assert!(l.world.validate_visibility(&l.server, dog, human, None).0);
+        assert!(l.world.validate_visibility(&l.server, dog, human).0);
     }
 }

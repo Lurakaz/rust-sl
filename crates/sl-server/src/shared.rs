@@ -141,7 +141,7 @@ impl PreauthHooks for Hooks {
         self.0.network_logs.lock().push((entry.0.into(), entry.1));
     }
     fn on_preauthenticating(&self, e: &PreauthEvent) -> PluginVerdict {
-        // TODO: LabApi PlayerEvents.OnPreAuthenticating (sistema de plugins).
+        // PlayerEvents.OnPreAuthenticating is for plugins.
         PluginVerdict::Allow { can_join: e.can_join }
     }
     fn disable_idle_mode(&self) {

@@ -3,10 +3,11 @@
 //! The types, members and component lists come from reflection.json; the
 //! objects are the networked ones this server spawned. Members whose value
 //! only the C# object holds say so instead of printing a made-up value.
+use crate::HashMap;
 use super::*;
 use sl_core::Identity;
 use sl_mirror::{NetworkReader, NetworkWriter};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 const NULL_REFERENCE: &str = "Object reference not set to an instance of an object";
 /// SelectValues of a null selection, thrown by FieldInfo.GetValue.

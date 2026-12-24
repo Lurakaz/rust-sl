@@ -3,6 +3,7 @@
 //! The Animator of the model poses them (see bodies.rs). data/hitboxes.json
 //! holds the resting poses of the models before their first frame, and of the
 //! few whose Animator does not run.
+use crate::HashMap;
 use super::{Scp096State, World};
 use crate::{damage::Hitbox, Holiday};
 use rapier3d::{
@@ -10,9 +11,7 @@ use rapier3d::{
     parry::query::{cast_shapes, intersection_test, ShapeCastOptions},
     prelude::*,
 };
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
+use std::{sync::{Arc, OnceLock},
 };
 
 /// HitboxIdentity: `_dmgMultiplier`, CenterOfMass and TargetColliders.
@@ -21,6 +20,9 @@ struct Identity {
     center: Vector<f32>,
     colliders: Vec<(Isometry<f32>, SharedShape)>,
 }
+
+/// No hitbox of an unscaled player gets this far from its hub, in meters.
+const MAX_REACH: f32 = 6.;
 
 /// CharacterModel.Hitboxes and the radius around the hub that encloses them.
 pub(super) struct Model {
@@ -195,6 +197,13 @@ impl World {
         model_name(shown.unwrap_or(current.role), self.holiday)
     }
 
+    /// How far from its hub the hitboxes of a player can be, in meters.
+    pub(super) fn hitbox_reach(&self, id: u32, scale: [f32; 3]) -> f32 {
+        // The model of a flamingo stays behind until its next hop.
+        let hop = self.flamingo_model(id).map_or(0., |(offset, ..)| offset.norm());
+        MAX_REACH * scale.map(f32::abs).into_iter().fold(1., f32::max) + hop
+    }
+
     /// FpcModule.CharacterModelInstance.Hitboxes with the hub moved to `position`.
     /// FpcBacktracker leaves a target's rotation at its current value.
     pub(crate) fn hitboxes(&self, id: u32, position: Vector<f32>) -> Option<Posed> {
@@ -240,12 +249,9 @@ impl World {
             // Scp559Effect.UpdateSize scales the model around its own root.
             offset += Vector::from(data().roots[name]).component_mul(&Vector::from(motor.scale)) * (1. - shrunk);
         }
-        Some(Posed {
-            pose: Isometry::from_parts((position + offset).into(), rotation),
-            size,
-            scale: Vector::from(motor.scale).map(|v| if v == 0. { 1e-4 } else { v * shrunk }),
-            model,
-        })
+        let scale = Vector::from(motor.scale).map(|v| v * shrunk).map(|v| if v.abs() < 1e-4 { 1e-4 } else { v });
+        debug_assert!(offset.norm() + model.reach * size * scale.amax() <= self.hitbox_reach(id, motor.scale));
+        Some(Posed { pose: Isometry::from_parts((position + offset).into(), rotation), size, scale, model })
     }
 }
 

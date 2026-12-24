@@ -222,7 +222,16 @@ impl World {
         self.enable_rage_input(srv, id);
     }
 
-    fn observed(&self, srv: &Server, id: u32, viewer: u32) -> bool {
+    /// Scp096CharacterModel.Head and the direction it faces.
+    fn face(&self, srv: &Server, id: u32) -> Option<(Vector<f32>, Vector<f32>)> {
+        let head = self.hitboxes(id, srv.identity(id)?.position.into())?.head()?;
+        Some((head, self.movement.motors.get(&id)?.forward(&self.layout)))
+    }
+
+    fn observed(&self, srv: &Server, face: Option<(Vector<f32>, Vector<f32>)>, viewer: u32) -> bool {
+        let Some((head, forward)) = face else {
+            return false;
+        };
         let Some(eye) = self.camera(srv, viewer) else {
             return false;
         };
@@ -232,12 +241,7 @@ impl World {
         {
             return false;
         }
-        let at = srv.identity(id).map(|i| i.position.into());
-        let Some(head) = at.and_then(|at| self.hitboxes(id, at)?.head()) else {
-            return false;
-        };
         let towards = eye - head;
-        let forward = self.movement.motors[&id].forward(&self.layout);
         towards.norm_squared() > 1e-10
             && towards.dot(&forward) >= 0.52 * towards.norm()
             && self.sees(srv, viewer, head, 0.02, 50., geometry::SCP_VISION)
@@ -249,6 +253,7 @@ impl World {
         if state == Calming || !m.rage.post_rage.is_ready(srv.local_time()) {
             return;
         }
+        let face = self.face(srv, id);
         for &other in ids {
             if !self
                 .current_role(other)
@@ -260,7 +265,7 @@ impl World {
                     .unwrap()
                     .rage
                     .remove_target(other);
-            } else if state != Charging && self.observed(srv, id, other) {
+            } else if state != Charging && self.observed(srv, face, other) {
                 self.add_096_target(srv, id, other);
             }
         }
@@ -272,7 +277,7 @@ impl World {
         }
         for i in 0..self.movement.motors[&id].rage.targets.len() {
             let target = self.movement.motors[&id].rage.targets[i];
-            if self.observed(srv, id, target) {
+            if self.observed(srv, face, target) {
                 self.enable_rage_input(srv, id);
             }
         }
@@ -914,8 +919,8 @@ mod tests {
             .unwrap()
             .modifiers
             .scp096 = Enraged;
-        assert!(l.world.validate_visibility(&l.server, id, target, None).0);
-        assert!(!l.world.validate_visibility(&l.server, id, other, None).0);
+        assert!(l.world.validate_visibility(&l.server, id, target).0);
+        assert!(!l.world.validate_visibility(&l.server, id, other).0);
         input(&mut l, 5, vec![]);
         l.server.identity_mut(target).unwrap().position = [-0.25, 0., 1.];
         l.server.identity_mut(other).unwrap().position = [0.25, 0., 1.];
@@ -976,8 +981,8 @@ mod tests {
                 .user_data(32),
         );
         scene.queries.update(&scene.colliders);
-        assert!(!l.world.observed(&l.server, id, target));
-        assert!(!l.world.observed(&l.server, id, other));
+        assert!(!l.world.observed(&l.server, l.world.face(&l.server, id), target));
+        assert!(!l.world.observed(&l.server, l.world.face(&l.server, id), other));
         l.world.deal_damage(
             &mut l.server,
             id,

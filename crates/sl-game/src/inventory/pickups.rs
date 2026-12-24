@@ -3,6 +3,7 @@
 //! scene, the PhysicsModuleSyncData SyncList and the physics RPC.
 #[path = "pickup_shapes.rs"]
 pub(crate) mod shapes;
+use crate::HashMap;
 use super::{template, ItemType, World};
 use crate::{
     death::ragdolls::Rigs,
@@ -19,7 +20,6 @@ use sl_mirror::{
     sync::{self, ListOp},
     NetworkWriter, Result,
 };
-use std::collections::HashMap;
 
 pub const PHYSICS_RPC: &str = "System.Void InventorySystem.Items.Pickups.ItemPickupBase::SendPhysicsModuleRpc(System.ArraySegment`1<System.Byte>)";
 /// PickupStandardPhysics.UpdateCooldown.
@@ -387,7 +387,7 @@ fn is_armor(kind: ItemType) -> bool {
 pub(crate) struct Pickups {
     pub bodies: HashMap<u32, Body>,
     /// ScpItemPickupObjective.BlacklistedItems, reset with the round.
-    pub blacklisted: std::collections::HashSet<u16>,
+    pub blacklisted: crate::HashSet<u16>,
     pub(super) scratch: Scratch,
     remainder: f32,
 }

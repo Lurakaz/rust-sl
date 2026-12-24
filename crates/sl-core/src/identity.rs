@@ -1,7 +1,6 @@
-//! Server view of a `NetworkIdentity`: ids, owner, observers, transform, component schema and
-//! the per-frame serialization cache (`NetworkIdentitySerialization`).
+//! Server view of a `NetworkIdentity`: ids, owner, observers, transform and component schema.
 use crate::ConnId;
-use sl_mirror::{NetworkWriter, Quaternion, Vector3};
+use sl_mirror::{Quaternion, Vector3};
 
 /// `Mirror.Visibility`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,12 +22,6 @@ pub struct ComponentMeta {
     pub sync_interval: f32,
 }
 
-pub(crate) struct SerializationCache {
-    pub frame: u64,
-    pub owner: NetworkWriter,
-    pub observers: NetworkWriter,
-}
-
 pub struct Identity {
     pub net_id: u32,
     pub scene_id: u64,
@@ -48,7 +41,6 @@ pub struct Identity {
     pub components: Vec<ComponentMeta>,
     /// `NetworkBehaviour.lastSyncTime` per component.
     pub(crate) last_sync: Vec<f64>,
-    pub(crate) cache: SerializationCache,
     /// Free-form tag for logs (`gameObject.name`).
     pub name: String,
 }
@@ -71,7 +63,6 @@ impl Identity {
             scale: [1.0; 3],
             components,
             last_sync: vec![0.0; n],
-            cache: SerializationCache { frame: u64::MAX, owner: NetworkWriter::new(), observers: NetworkWriter::new() },
             name: String::new(),
         }
     }
@@ -104,6 +95,5 @@ impl Identity {
         self.net_id = 0;
         self.owner = None;
         self.observers.clear();
-        self.cache.frame = u64::MAX;
     }
 }

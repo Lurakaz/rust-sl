@@ -1,5 +1,6 @@
 //! CASSIE: CassieAnnouncementDispatcher, CassieTtsPayload and the server-side
 //! duration of CassieTtsAnnouncer.ScheduleClips (the queue waits for it).
+use crate::HashMap;
 use crate::{
     roles::Faction,
     damage::{DamageHandler, Kind},
@@ -8,7 +9,7 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::{message_id, NetworkWriter};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 pub(crate) const MESSAGE: &str = "Cassie.CassieTtsPayload";
 
@@ -180,7 +181,7 @@ pub(crate) fn database() -> &'static (Vec<String>, HashMap<String, Line>) {
         let raw: Vec<(String, f32, u8)> =
             serde_json::from_str(include_str!("../../../data/cassie.json")).expect("cassie.json");
         let mut names = Vec::with_capacity(raw.len());
-        let mut map = HashMap::with_capacity(raw.len());
+        let mut map = HashMap::with_capacity_and_hasher(raw.len(), Default::default());
         // The third column is CassieClipCategory (Word, Glitch, Other).
         for (name, duration, _category) in raw {
             names.push(name.clone());

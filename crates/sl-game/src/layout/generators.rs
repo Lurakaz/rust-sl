@@ -1,6 +1,6 @@
 //! MapGeneration.Distributors.GeneratorBase, Scp079Generator and EmergencyGenerator.
 use super::{
-    doors::{lock, Policy},
+    doors::{lock, permissions::Requester, Policy},
     Part, Spawn, Vec3, World,
 };
 use crate::{
@@ -212,7 +212,9 @@ impl World {
                 if !ok && now < g.deny_after {
                     return true;
                 }
-                self.permission_used(srv, callback, ok);
+                // Scp079Generator RequesterLogSignature.
+                let signature = "GEN_EMERGENCY_POWER_STATION".into();
+                self.permission_used(srv, callback, ok, &Requester { required: policy.required, signature });
                 let g = &mut self.layout.generators[i];
                 if !ok {
                     srv.send_rpc(

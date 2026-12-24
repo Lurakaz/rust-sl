@@ -81,7 +81,8 @@ impl World {
         dot: bool,
     ) -> Option<Result<String, String>> {
         let session = n.and_then(|id| self.sessions.get(&id));
-        let access = session.is_none_or(|s| permissions::access(s.permissions).0);
+        let bits = self.sender_permissions(n);
+        let access = permissions::access(bits).0;
         let in_game = "You must be in-game to use this command!";
         Some(match name {
             "hello" => Ok("Hello World!".into()),
@@ -89,7 +90,7 @@ impl World {
                 Ok(audio_pool(args.first().is_some_and(|a| a.trim().eq_ignore_ascii_case("true"))))
             }
             "stripdown" if !dot => {
-                super::commands::require(session.map_or(u64::MAX, |s| s.permissions), &[15])
+                super::commands::require(bits, &[15])
                     .and_then(|_| self.stripdown_command(srv, n, args))
             }
             "help" => {
@@ -111,7 +112,7 @@ impl World {
                 let password = self.password_authentication();
                 let flag = |value| if value { "True" } else { "False" };
                 // SrvCfgCommand.Execute accepts either ServerConsoleCommands or ServerConfigs.
-                if session.is_none_or(|s| s.bypass_bans || s.permissions & ((1 << 16) | (1 << 18)) != 0) {
+                if session.is_some_and(|s| s.bypass_bans) || bits & ((1 << 16) | (1 << 18)) != 0 {
                     return Some(Ok(format!(
                         concat!("Extended server configuration:\nServer name: {}\nServer IP: {}\n",
                             "Current Server IP: {}\nServer port: {}\nServer pastebin ID: {}\n",
@@ -196,12 +197,7 @@ impl World {
                         .into_iter()
                         .filter(|id| self.sessions.get(id).is_some_and(|s| !s.dummy))
                     {
-                        let nick = self.ra_nick(id);
-                        let name = if nick.nick.0.is_none() {
-                            "(no nickname)".into()
-                        } else {
-                            nick.combined()
-                        };
+                        let name = self.ra_nick(id).combined();
                         writeln!(
                             out,
                             "- {name}: {} [{}]",

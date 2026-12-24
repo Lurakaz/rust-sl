@@ -749,15 +749,15 @@ mod tests {
             ]
         );
         assert!(l.outgoing(wounded, MESSAGE).is_empty());
-        assert!(l.world.resolve_pair(&l.server, wounded, id, Some(false)).0);
-        assert!(!l.world.resolve_pair(&l.server, healthy, id, Some(false)).0);
+        assert!(l.world.validate_visibility(&l.server, wounded, id).0);
+        assert!(!l.world.validate_visibility(&l.server, healthy, id).0);
         l.world
             .set_movement_effect(wounded, MovementEffect::Invigorated, 1);
-        assert!(!l.world.resolve_pair(&l.server, wounded, id, Some(false)).0);
+        assert!(!l.world.validate_visibility(&l.server, wounded, id).0);
         l.world
             .set_movement_effect(healthy, MovementEffect::Traumatized, 1);
         l.world.sync_stalk_visibility(&mut l.server, id, &l.players);
-        assert!(l.world.resolve_pair(&l.server, healthy, id, Some(false)).0);
+        assert!(l.world.validate_visibility(&l.server, healthy, id).0);
         assert!(l.outgoing(id, MESSAGE).is_empty());
     }
 }

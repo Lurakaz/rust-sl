@@ -2,15 +2,14 @@
 use super::{MovementModifiers, Role, Scp096State};
 use crate::{
     layout::{
-        geometry::{CollisionModifiers, Scene, Scratch},
+        geometry::{CollisionModifiers, Scene, Scratch, DOWN},
         Layout, MotorSettings,
     },
     roles::SpawnPoint,
 };
 use rapier3d::prelude::*;
 
-/// TimeManager.Maximum Allowed Timestep in globalgamemanagers.
-pub(super) const MAX_FRAME_TIME: f32 = 1. / 3.;
+pub(super) use crate::MAX_FRAME_TIME;
 
 pub(super) struct Motor {
     pub speeds: [f32; 5],
@@ -51,8 +50,6 @@ pub(super) struct Motor {
     recent_noclip: f32,
     grace_age: f32,
     pub has_report: bool,
-    pub fresh: bool,
-    violation: f32,
 }
 
 impl Motor {
@@ -95,8 +92,6 @@ impl Motor {
             recent_noclip: 0.,
             grace_age: 2.,
             has_report: false,
-            fresh: false,
-            violation: 0.,
         }
     }
     /// Scp3114MovementModule changes only walk/sprint speed when stealing a role.
@@ -127,6 +122,8 @@ impl Motor {
         dt: f32,
         stamina: &mut f32,
     ) -> bool {
+        // PlayerRoleBase.ActiveTime runs for every role, with or without stamina.
+        self.active_time += dt;
         let (usage, cooldown, regen, ramp) = if self.role == Role::Scp939 {
             (0.09, 5., 0.1, 0.1)
         } else if (super::scp(self.role) && !matches!(self.role, Role::Scp3114 | Role::Scp953))
@@ -144,7 +141,6 @@ impl Motor {
         };
         let encode = |value: f32| (value * 255.).round_ties_even() as u8;
         let prev = encode(*stamina);
-        self.active_time += dt;
         self.regen_time += dt;
         if self.state == 3 && *stamina > 0. && !self.modifiers.sprint_disabled {
             if self.active_time > config.stamina_balance_immunity {
@@ -211,7 +207,6 @@ impl Motor {
         dt: f32,
         id: u32,
     ) -> Option<(SpawnPoint, &'static str)> {
-        let fresh = std::mem::take(&mut self.fresh);
         let target = layout
             .absolute(self.reported.waypoint, self.reported.relative)
             .unwrap_or(*pos);
@@ -241,7 +236,6 @@ impl Motor {
                 (16. * dt).min(1.)
             };
             *pos = Vector::from(*pos).lerp(&target.into(), t).into();
-            self.violation = 0.;
             return None;
         }
         if self.recent_noclip > 0. {
@@ -251,7 +245,6 @@ impl Motor {
             if !layout.scene.colliders.is_empty() {
                 self.step(&layout.scene, pos, target, dt);
             }
-            self.violation = 0.;
             return None;
         }
         let before = *pos;
@@ -265,13 +258,11 @@ impl Motor {
 
         // DesiredMove validates before Move, so a correction during a fall
         // refers to the pre-move pose. Movement locks bypass the cooldown.
+        // These two are the only corrections of the original: a capsule held
+        // back by a wall, a door or a step the client already passed keeps
+        // following until the gap exceeds one second of movement.
         let reason = if locked && (Vector::from(target) - Vector::from(before)).norm() >= 0.1 {
             Some("movement_lock")
-        } else if self.has_report && self.grounded && pos[1] - target[1] > self.controller()[0] {
-            // FpcMotor.DesiredMove skips vertical validation for stationary
-            // reports. A client below our supporting floor needs a correction
-            // even if packets arrive less often than simulation ticks.
-            Some("below_floor")
         } else if self.has_report {
             rejected
         } else {
@@ -287,33 +278,12 @@ impl Motor {
             }
         }
 
-        // Additional server safeguard for repeated through-wall/unsupported
-        // reports. A held destination during a transport stall is one sample,
-        // not a stream of new violations.
-        let error = Vector::from(target) - Vector::from(*pos);
-        let stalled = (pos[0] - before[0]).hypot(pos[2] - before[2]) < 0.001;
-        let blocked = stalled && error.x.hypot(error.z) > 0.5;
-        let unsupported = self.grounded && error.y.abs() > self.controller()[0];
-        if fresh && !charging && !locked && (blocked || unsupported) {
-            self.violation += dt;
-        } else {
-            self.violation = 0.;
-        }
-        if self.violation >= 0.4 && self.correction < 0. {
-            let reason = if blocked { "blocked" } else { "unsupported" };
-            tracing::debug!(target: "fpc", id, reason, ?target, ?pos, "position rejected");
-            let point = layout.relative(*pos, self.yaw(layout))?;
-            self.override_position(point);
-            return Some((point, reason));
-        }
         None
     }
     /// ServerOverridePosition resets the correction timer but does not grant fall immunity.
     pub(super) fn override_position(&mut self, mut point: SpawnPoint) {
-        self.violation = 0.;
         self.correction = 0.4;
         self.has_report = false;
-        self.fresh = false;
         point.relative = point.relative.map(|v| (v * 256.) as i16 as f32 / 256.);
         self.reported = point;
         self.look[0] = point.horizontal();
@@ -412,6 +382,7 @@ impl Motor {
     ) -> Option<&'static str> {
         let [standing, radius, slope, step, skin, min_move] = self.controller();
         self.immunity -= dt;
+        self.scratch.begin_step();
         if self.grounded {
             let f = &self.settings.fall;
             let excess = std::mem::take(&mut self.peak_fall) - f.min_velocity;
@@ -491,7 +462,7 @@ impl Motor {
         // GetFrameMove also clamps horizontal gravity to the reported position.
         for axis in [0, 2] {
             let limit = delta[axis].abs();
-            motion[axis] = (motion[axis] + half[axis] * dt).clamp(-limit, limit);
+            motion[axis] = crate::clamp(motion[axis] + half[axis] * dt, -limit, limit);
         }
         let filters = CollisionModifiers {
             scp: super::scp(self.role) || super::visibility::flamingo(self.role),
@@ -516,6 +487,7 @@ impl Motor {
         let capsule = Capsule::new_y(height / 2. - radius, radius);
         let mut center = Vector::from(*pos) - center_offset;
         let grounded = if let Some((resolved, flags)) = scene.move_capsule(
+            &mut self.scratch,
             &sl_physics::CapsuleMove {
                 center,
                 motion,
@@ -530,7 +502,7 @@ impl Motor {
             filters,
         ) {
             center = resolved;
-            flags & 4 != 0 // PxControllerCollisionFlag::eCOLLISION_DOWN
+            flags & DOWN != 0
         } else {
             // Resolve one combined Move. A downward contact consumes the ground
             // force before projecting the remaining drive onto the walkable plane.
@@ -739,19 +711,12 @@ mod tests {
     }
 
     #[test]
-    fn stationary_below_floor_report_is_corrected_between_packets() {
-        let mut map = Layout::generate(1);
-        map.build_scene();
-        let mut rng = crate::unity_random::UnityRandom::seed(1);
-        let (mut pos, point) = map.spawn_with(Role::Scp939, &mut rng).unwrap();
-        let mut motor = Motor::new(settings(Role::Scp939).unwrap(), Role::Scp939, point);
-        for _ in 0..40 {
-            motor.advance(&map, &mut pos, 1. / 60., 1);
+    fn active_time_runs_for_roles_without_stamina() {
+        let mut motor = Motor::new(settings(Role::Scp049).unwrap(), Role::Scp049, SpawnPoint::default());
+        for _ in 0..4 {
+            motor.update_stamina(&Default::default(), 0.5, &mut 1.);
         }
-        motor.reported.relative[1] -= 5.;
-        motor.has_report = true;
-        let (_, reason) = motor.advance(&map, &mut pos, 1. / 60., 1).unwrap();
-        assert_eq!(reason, "below_floor");
+        assert_eq!(motor.active_time(), 2.);
     }
 
     #[test]

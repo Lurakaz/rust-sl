@@ -1,5 +1,6 @@
 //! MarshmallowItem and the server side of MarshmallowEffect, granted by the
 //! haunted blue and evil candies and SCP-021-J.
+use crate::HashMap;
 use super::{effects::index::*, firearms::autosync, AddReason, ItemType, World};
 use crate::{
     damage::{DamageHandler, Kind},
@@ -10,7 +11,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, NetworkWriter};
-use std::collections::HashMap;
 
 /// _detectionRadius, _detectionOffset, _attackCooldown and _attackDamage.
 const RADIUS: f32 = 0.91;

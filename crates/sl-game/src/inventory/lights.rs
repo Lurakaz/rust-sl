@@ -1,8 +1,8 @@
 //! ToggleableLightItemBase: the held Flashlight and Lantern.
+use crate::HashSet;
 use super::{ItemType, World};
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::HashSet;
 
 const MESSAGE: &str = "InventorySystem.Items.ToggleableLights.FlashlightNetworkHandler+FlashlightMessage";
 

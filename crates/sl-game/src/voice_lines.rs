@@ -1,6 +1,7 @@
 //! Voice line assets shared by SCP-127 and SCP-953, and RepeatPreventer.
+use crate::HashMap;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 /// Scp127VoiceLineCollection. Lines are Scp127VoiceLinesTranslation values.
 #[derive(Deserialize)]

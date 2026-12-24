@@ -94,7 +94,8 @@ def extract(dump, camera_only=False):
     anchors = set()
     sockets = defaultdict(list)
     # ItemSpawnpointBase components by room root GameObject, in hierarchy order.
-    # TODO: ItemSpawnpointBase.Instances follows Start order, approximated by the hierarchy.
+    # ItemSpawnpointBase.Instances follows Start order: Unity starts the components
+    # of an instantiated room in hierarchy order.
     item_spawnpoints = defaultdict(list)
     sinkholes = defaultdict(list)
     pit_items = defaultdict(list)
@@ -127,6 +128,17 @@ def extract(dump, camera_only=False):
         # Instantiate(prefab, position, rotation) keeps the scale of the root.
         pos = [a*b for a, b in zip(pos, vector(t.m_LocalScale))]
         return t.m_GameObject.path_id, path[::-1], pos, rot, active
+
+    def squeak(mouse):
+        components = [c.component.deref() for c in mouse.read().m_Component]
+        box, = (c.read() for c in components if c.type.name == "BoxCollider")
+        _, _, center, rot, _ = relative(components[0], vector(box.m_Center))
+        size = [v / 2 for v in vector(box.m_Size)]
+        t = components[0].read()
+        while t:
+            size = [a * b for a, b in zip(size, vector(t.m_LocalScale))]
+            t = t.m_Father.read() if t.m_Father else None
+        return [center, rot, size]
 
     if camera_only:
         # Scp079InteractableBase.RegisterIds includes both cameras and speakers.
@@ -268,6 +280,16 @@ def extract(dump, camera_only=False):
             return {}
         return dict(rig=rigs.animator(animator(driver), ("isOpen", "PryGate"), data))
 
+    def death_collider(obj):
+        # DoorCrusherExtension.DeathCollider: center, rotation and half size, relative to the root.
+        assert obj.type.name == "BoxCollider"
+        box = obj.read()
+        assert box.m_IsTrigger
+        transform = box.m_GameObject.read().m_Component[0].component
+        _, _, center, rot, active = relative(transform.deref(), vector(box.m_Center))
+        assert active
+        return [center, rot, [a * b / 2 for a, b in zip(vector(box.m_Size), vector(transform.read().m_LocalScale))]]
+
     def door_config(name, data, obj, file):
         root, _, pos, rot, _ = relative(obj)
         go = obj.parse_monobehaviour_head().m_GameObject.read()
@@ -296,7 +318,8 @@ def extract(dump, camera_only=False):
             cfg["opener"] = True
         if "DoorCrusherExtension" in siblings:
             a = fields(siblings["DoorCrusherExtension"])
-            cfg["crusher"] = [a["MinCrushThreshold"], a["MaxCrushThreshold"], a["ScpCrushDamage"], a["IgnoreScps"]]
+            cfg["crusher"] = [a["MinCrushThreshold"], a["MaxCrushThreshold"], a["ScpCrushDamage"], a["IgnoreScps"],
+                              death_collider(ref(a["DeathCollider"], file))]
         if data.get("MainSource", {}).get("m_PathID"):
             # BasicDoor.MainSource.maxDistance (DoorRippleTrigger range).
             cfg["audio"] = PPtr(assetsfile=file, **data["MainSource"]).deref().read().MaxDistance
@@ -331,7 +354,7 @@ def extract(dump, camera_only=False):
             result = dict(accept=c["AcceptableItems"], perms=c["RequiredPermissions"],
                           first=bool(c["SpawnOnFirstChamberOpening"]), points=[pose(p, file) for p in points],
                           overrides=[[o["AcceptedItemTypes"], pose(o["Spawnpoint"], file)] for o in overrides],
-                          time=c["_animationTime"])
+                          time=c["_animationTime"], signature=c.get("<RequesterLogSignature>k__BackingField") or "")
             points = [p for p in points if p["m_PathID"]] + [o["Spawnpoint"] for o in overrides]
             points = [(file.name, ref(p, file).read().m_GameObject.path_id) for p in points]
             drawer = drawers.get((file.name, ptr["m_PathID"]))
@@ -391,6 +414,9 @@ def extract(dump, camera_only=False):
             _, _, center, rot, _ = relative(transform.deref(), vector(box.m_Center))
             size = [a * b / 2 for a, b in zip(vector(box.m_Size), vector(transform.read().m_LocalScale))]
             part["trigger"] = [center, rot, size]
+        if name == "SqueakSpawner":
+            # The mice share the inactive children of the spawner: center, rotation and half size.
+            part["mice"] = [data["spawnChancePercent"], [squeak(ref(m, file)) for m in data["mice"]]]
         if name == "AudioLog":
             part["colliders"] = interactables[file.name, b["pathId"]]
             part["log"] = [data["_clipSkipSeconds"], data["_audioDuration"]]
@@ -470,6 +496,9 @@ def extract(dump, camera_only=False):
             raw = struct.pack("<B5f", 1, *data["OverrideColor"].values(), data["EnabledIntensityMultiplier"])
         elif name == "LandlinePhone":
             part["phone"] = data["<PhoneName>k__BackingField"]
+            part["colliders"] = interactables[file.name, b["pathId"]]
+            _, _, pos, rot, _ = relative(file.objects[b["pathId"]])
+            part["pose"] = [pos, rot]
             raw = struct.pack("<i", data["<CurState>k__BackingField"])
         elif name in LOCKERS:
             raw = struct.pack("<H", data["OpenedChambers"])

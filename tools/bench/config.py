@@ -18,6 +18,7 @@ OVERRIDES = {
     "disable_decontamination": "true",
     "dms_enabled": "false",
     "spawn_protect_enabled": "false",
+    "forward_ports": "false",
 }
 
 

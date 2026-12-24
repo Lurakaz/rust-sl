@@ -50,7 +50,7 @@ fn flood(args: &[&str]) -> Reply {
 impl World {
     /// Commands registered only by GameConsoleCommandHandler.
     pub(super) fn console_only_command(&mut self, srv: &mut Server, n: Option<u32>, command: &str, args: &[&str]) -> Option<Reply> {
-        let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+        let bits = self.sender_permissions(n);
         Some(match command {
             "idle" => require(bits, &[CONSOLE]).and_then(|_| self.idle_command(args)),
             "itemlist" => {
@@ -86,7 +86,7 @@ impl World {
                 ))
             }),
             "prr" => require(bits, &[CONSOLE]).and_then(|_| flood(args)),
-            "query" => require(bits, &[CONSOLE]).and_then(|_| Err("Query server is not initialized.".into())),
+            "query" => require(bits, &[CONSOLE]).and_then(|_| self.query_admin(args)),
             "accuracystats" => {
                 self.accuracy_stats = !self.accuracy_stats;
                 let state = if self.accuracy_stats { "Enabled" } else { "Disabled" };
@@ -95,6 +95,7 @@ impl World {
             "args" => require(bits, &[CONSOLE]).map(|_| {
                 std::env::args().fold("Startup args:\n".into(), |text, arg| format!("{text}- {arg}\n"))
             }),
+            "disconnect" if self.query_leave() => Ok(String::new()),
             "disconnect" => Err("This command can be only executed on a game client or server query client!".into()),
             "httpinfo" => Ok("HTTP client: HttpClient\nEncryption: Tls12, Tls13\nWeak Security: False".into()),
             "ip" => require(bits, &[CONSOLE]).map(|_| {
@@ -160,7 +161,7 @@ impl World {
         let sub = args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
         match sub.as_str() {
             "setduration" | "setdur" | "duration" | "dur" | "d" => {
-                let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+                let bits = self.sender_permissions(n);
                 require(bits, &[15])?;
                 let value = args.get(1).and_then(|v| v.parse::<f32>().ok());
                 if value.is_none() && self.lines.duration.is_none() {

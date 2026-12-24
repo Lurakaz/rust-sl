@@ -7,6 +7,7 @@
 //! A door object can be listed by several NetworkIdentities: a checkpoint
 //! identity enumerates its sub-doors, which also own an identity. Each
 //! (netId, component) pair is a [`DoorView`] of one logical [`Door`].
+use crate::{HashMap, HashSet};
 use super::{
     geometry::{pose, slot, Pose},
     rigs::{self, Animator, Roller},
@@ -17,12 +18,12 @@ use rapier3d::prelude::{Point, Vector};
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkWriter, Result};
-use std::collections::{HashMap, HashSet};
 
 mod commands;
 pub(crate) mod permissions;
 #[allow(unused_imports)] // Used by SCP role providers and tests.
 pub(crate) use permissions::flags;
+use permissions::Requester;
 #[cfg(test)]
 mod tests;
 
@@ -145,6 +146,12 @@ pub(super) fn sibling_key(door: u32, spawn: &Spawn) -> ObjectKey {
     (door, root_bits(&spawn_root(spawn)))
 }
 
+/// DoorCrusherExtension: MinCrushThreshold, MaxCrushThreshold, ScpCrushDamage,
+/// IgnoreScps and the DeathCollider box as root-relative center, rotation and
+/// half size.
+#[derive(Deserialize, Clone, Copy)]
+pub(crate) struct Crusher(pub f32, pub f32, pub f32, pub u8, pub (Vec3, [f32; 4], Vec3));
+
 /// Per-prefab door data extracted by tools/asset-dump/layout.py.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -165,8 +172,7 @@ pub(crate) struct Config {
     locker: Option<(u8, u8, u16)>,
     /// DoorEventOpenerExtension is attached.
     opener: bool,
-    /// DoorCrusherExtension: min, max threshold, SCP damage, ignore SCPs.
-    crusher: Option<(f32, f32, f32, u8)>,
+    crusher: Option<Crusher>,
     /// BasicDoor._cooldownDuration, _consideredOpenThreshold, _anticheatPassableThreshold.
     cooldown: f32,
     open: f32,
@@ -431,6 +437,8 @@ pub(crate) struct Door {
     locker_dirty: bool,
     /// DoorVariant._collidersStatus and the destroyed leaves last applied.
     colliding: Option<(bool, bool)>,
+    /// The slowdown of SCP-106 last written to its leaves.
+    slowing: Option<(f32, bool)>,
 }
 impl Door {
     pub fn name(&self) -> Option<&'static str> {
@@ -568,6 +576,18 @@ impl Doors {
                 Driver::Delegated(open) => f32::from(u8::from(*open)),
             },
         }
+    }
+    /// DoorCrusherExtension.IsColliderEnabled.
+    pub fn crushing(&self, i: usize) -> bool {
+        let d = &self.list[i];
+        let Some(Crusher(min, max, ..)) = d.cfg.crusher else {
+            return false;
+        };
+        if d.vars.target || d.pried {
+            return false;
+        }
+        let exact = self.exact(i);
+        exact < max && exact > min
     }
     /// DoorVariant.IsConsideredOpen.
     pub fn considered_open(&self, i: usize) -> bool {
@@ -752,7 +772,12 @@ impl World {
                             zone: 0,
                             locker_dirty: false,
                             colliding: None,
+                            slowing: None,
                         });
+                        // DoorCrusherExtension.Start destroys itself without crush_players.
+                        if let Some(crusher) = cfg.crusher.filter(|_| self.auth.config.crush_players) {
+                            self.hazards.triggers.add_crusher(self.doors.list.len() - 1, &root, crusher);
+                        }
                         self.doors.objects.insert(key, self.doors.list.len() - 1);
                         self.doors.list.len() - 1
                     }
@@ -1362,7 +1387,7 @@ impl World {
             if self.doors.list[i].denied <= 0. {
                 self.doors.list[i].denied = DENIED_COOLDOWN;
                 self.lock_bypass_denied(srv, i);
-                self.permission_used(srv, callback, false);
+                self.permission_used(srv, callback, false, &self.door_requester(i));
             }
             // PlayerEvents.OnInteractedDoor(canOpen: false)
             return;
@@ -1378,13 +1403,20 @@ impl World {
             let name = self.doors.name(i).unwrap_or_default();
             let text = format!("{} {} {name}.", self.logged_name(player), if target { "opened" } else { "closed" });
             self.log(crate::server_logs::Module::Door, crate::server_logs::Type::GameEvent, &text);
-            self.permission_used(srv, callback, true);
+            self.permission_used(srv, callback, true, &self.door_requester(i));
         } else if self.doors.list[i].denied <= 0. {
             self.doors.list[i].denied = DENIED_COOLDOWN;
             self.permissions_denied(srv, i, player);
             self.door_action(i, DoorAction::AccessDenied, Some(player));
-            self.permission_used(srv, callback, false);
+            self.permission_used(srv, callback, false, &self.door_requester(i));
         }
+    }
+
+    /// DoorVariant.PermissionsPolicy and RequesterLogSignature.
+    fn door_requester(&self, i: usize) -> Requester {
+        let door = &self.doors.list[i];
+        let name = self.doors.name(i).or_else(|| Some(super::rooms::ROOMS[self.layout.room_name(*door.rooms.first()?) as usize]));
+        Requester { required: door.policy.required, signature: format!("Door_{}", name.unwrap_or("UNKNOWN")) }
     }
 
     /// DoorVariant.TryResolveLock. Without plugins the request is refused.
@@ -1519,6 +1551,7 @@ impl World {
         for i in 0..self.doors.len() {
             self.animate_door(i, dt);
         }
+        self.layout.scene.settle();
         for i in 0..self.doors.len() {
             self.refresh_door_collision(i);
         }
@@ -1775,9 +1808,12 @@ impl World {
         }
         // Scp106MovementModule.GetSlowdownFromCollider.
         let passable = self.doors.scp106_passable(i);
-        let slowdown = if passable { 1. - self.doors.exact(i) } else { 0. };
-        for &(net, c) in &self.doors.list[i].views {
-            self.layout.scene.set_slowdown(net, c, (slowdown, passable));
+        let slowing = (if passable { 1. - self.doors.exact(i) } else { 0. }, passable);
+        if self.doors.list[i].slowing != Some(slowing) {
+            for &(net, c) in &self.doors.list[i].views {
+                self.layout.scene.set_slowdown(net, c, slowing);
+            }
+            self.doors.list[i].slowing = Some(slowing);
         }
     }
 }

@@ -57,16 +57,25 @@ impl Session {
 }
 
 impl NicknameSync {
-    fn name(&self) -> &str {
-        self.nick.0.as_deref().unwrap_or_default()
+    /// MyNick.
+    pub(crate) fn name(&self) -> &str {
+        self.nick.0.as_deref().unwrap_or("(null)")
+    }
+    /// _cleanDisplayName, from UpdateCustomName.
+    fn custom(&self) -> Option<String> {
+        let name = self.display.0.as_deref().filter(|s| !s.trim().is_empty())?;
+        let clean = ["\n", "\r", "<", "\\u003c", ">", "\\u003e"].iter().fold(name.to_owned(), |s, tag| s.replace(tag, ""));
+        let units: Vec<u16> = clean.trim().encode_utf16().take(48).collect();
+        Some(String::from_utf16_lossy(&units) + "<color=#855439>*</color>")
     }
     /// NicknameSync.DisplayName.
-    pub(crate) fn shown(&self) -> &str {
-        self.display.0.as_deref().filter(|s| !s.is_empty()).unwrap_or_else(|| self.name())
+    pub(crate) fn shown(&self) -> String {
+        self.custom().unwrap_or_else(|| self.name().to_owned())
     }
-    fn combined(&self) -> String {
-        match self.display.0.as_deref().filter(|s| !s.is_empty()) {
-            Some(s) => format!("{} ({})", s, self.name()),
+    /// CombinedName.
+    pub(crate) fn combined(&self) -> String {
+        match self.custom() {
+            Some(custom) => format!("{custom} ({})", self.name()),
             None => self.name().into(),
         }
     }
@@ -211,16 +220,13 @@ impl World {
         let mut ids = self.hub_ids();
         ids.retain(|id| self.sessions.get(id).is_some_and(|s| s.user.is_some()));
         ids.sort_by(|&a, &b| {
-            let name = |id| {
-                let nick = self.ra_nick(id);
-                nick.display.0.as_deref().unwrap_or_else(|| nick.name())
-            };
+            let name = |id| self.ra_nick(id).shown();
             let role = |id| {
                 let r = self.ra_role(id);
                 (r.team() as u8, r as i8)
             };
             let cmp = match order {
-                1 => name(a).cmp(name(b)),
+                1 => name(a).cmp(&name(b)),
                 2 => role(a).cmp(&role(b)),
                 3 => role(a).0.cmp(&role(b).0),
                 _ => self.player_id(a).cmp(&self.player_id(b)),
@@ -312,7 +318,7 @@ impl World {
                 "{} accessed IP address of player {} ({}).",
                 self.sender_name(Some(n)),
                 self.player_id(id).unwrap_or_default(),
-                self.ra_nick(id).nick.0.as_deref().unwrap_or_default()
+                self.ra_nick(id).name()
             );
             self.log(crate::server_logs::Module::DataAccess, crate::server_logs::Type::Misc, &text);
         }

@@ -55,7 +55,7 @@ impl World {
     /// CommandSender.LogName.
     pub(crate) fn sender_name(&self, n: Option<u32>) -> String {
         n.map_or_else(
-            || "SERVER CONSOLE".into(),
+            || self.query_sender().unwrap_or("SERVER CONSOLE").into(),
             |id| format!("{} ({})", self.ra_nick(id).name(), self.sessions[&id].user.as_deref().unwrap_or_default()),
         )
     }
@@ -124,7 +124,7 @@ impl World {
         args: &[&str],
         description: &str,
     ) -> Option<Reply> {
-        let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+        let bits = self.sender_permissions(n);
         let need = |count: usize| {
             if args.len() < count {
                 Err(usage(name, count, description))
@@ -136,11 +136,7 @@ impl World {
             "ban" => self.ban_command(srv, n, bits, name, args),
             "unban" => require(bits, &[2]).and_then(|_| need(2)).and_then(|_| self.unban_command(args)),
             "offlineban" => self.offline_ban(n, bits, args),
-            // BanPlayer.GlobalBanUser asks the central servers; only their staff hold this right.
-            "gban-kick" => match n {
-                None => Err("This command can only be executed by players in-game.".into()),
-                Some(_) => Err("You do not have permission to run this command. Did you mean \"ban\"?".into()),
-            },
+            "gban-kick" => self.global_ban(srv, n, args),
             "externallookup" => self.external_lookup(srv, n, bits, args),
             "setconfig" => require(bits, &[18]).and_then(|_| self.set_config(srv, args)),
             "config" => self.config_command(n, bits, args),
@@ -163,7 +159,7 @@ impl World {
             "permissionsmanagement" => self.permissions_management(n, bits, name, args),
             "line" => self.line_command(srv, n, args),
             "outline" => require(bits, &[26]).and_then(|_| self.outline_command(srv, args)),
-            "query" => require(bits, &[16]).and_then(|_| Err("Query server is not initialized.".into())),
+            "query" => require(bits, &[16]).and_then(|_| self.query_admin(args)),
             _ => return None,
         })
     }
@@ -180,11 +176,11 @@ impl World {
         let seconds = ban_seconds(duration).ok_or_else(|| format!("Invalid time: {duration}"))?;
         require_ban(bits, seconds)?;
         let reason = rest.get(1..).unwrap_or_default().join(" ");
-        let power = n.map_or(u8::MAX, |id| self.kick_power(id));
+        let power = self.sender_kick_power(n);
         let (mut failures, mut last_error) = (0, String::new());
         for &target in &targets {
             let required = self.required_kick_power(target);
-            if n.is_some() && required > power {
+            if (n.is_some() || self.query_sender().is_some()) && required > power {
                 failures += 1;
                 last_error = format!(
                     "You can't kick/ban {}. Required kick power: {required}, your kick power: {power}.",
@@ -207,6 +203,36 @@ impl World {
         } else {
             Err(format!("Failed to execute the command! Failures: {failures}\nLast error log:\n{last_error}"))
         }
+    }
+
+    /// GbanKickCommand and BanPlayer.GlobalBanUser. The clients of the global
+    /// banning team send it with the message in base64.
+    fn global_ban(&mut self, srv: &mut Server, n: Option<u32>, args: &[&str]) -> Reply {
+        let n = n.ok_or("This command can only be executed by players in-game.")?;
+        if !self.sessions.get(&n).is_some_and(|s| s.global_kick) {
+            return Err("You do not have permission to run this command. Did you mean \"ban\"?".into());
+        }
+        let &[target, message] = args else {
+            return Err("To run this program, type exactly 2 argument!.".into());
+        };
+        let (targets, _) = self.ra_targets(&[target]);
+        let &[id] = targets.as_slice() else {
+            return Err("An unexpected problem has occurred during PlayerId processing. (This command only accepts one ID).".into());
+        };
+        use base64::Engine;
+        let text = base64::engine::general_purpose::STANDARD.decode(message).map_err(|e| e.to_string())?;
+        let conn = self.sessions[&id].conn;
+        let config = &self.auth.config;
+        if let Some(peer) = srv.connection(conn).filter(|_| config.gban_ban_ip && config.ip_banning) {
+            let name = self.ban_nickname(self.ra_nick(id).name());
+            let reason = "You have been Globally Banned.";
+            let issuer = self.sender_name(Some(n));
+            self.bans()?
+                .issue(BanType::Ip, &peer.address(), &name, &issuer, reason, u32::MAX)
+                .map_err(|e| e.to_string())?;
+        }
+        srv.kick(conn, &String::from_utf8_lossy(&text));
+        Ok(format!("Done! Globally banned and kicked {target}."))
     }
 
     fn bans(&self) -> Result<&sl_auth::bans::BanHandler, String> {
@@ -408,10 +434,12 @@ impl World {
             (Some(query), Some(id)) => self.process_query(srv, id, query.trim_start_matches('$')),
             _ => {
                 let response = self.enter_command(srv, n, text.trim()).filter(|r| !r.trim().is_empty());
-                match (n.and_then(|id| self.sessions.get_mut(&id)), response) {
-                    (Some(s), Some(response)) => s.channel.reply(srv, s.conn, true, &response),
-                    (None, Some(response)) => tracing::info!("{response}"),
-                    _ => {}
+                if let Some(response) = response {
+                    if let Some(s) = n.and_then(|id| self.sessions.get_mut(&id)) {
+                        s.channel.reply(srv, s.conn, true, &response);
+                    } else if !self.query_print(&response) {
+                        tracing::info!("{response}");
+                    }
                 }
             }
         }
@@ -515,8 +543,7 @@ impl World {
         };
         let (danger, multiplier, active) =
             self.active_dangers(id).ok_or("The specified player does not have SCP-1853 active.")?;
-        let nick = self.ra_nick(id);
-        let display = nick.display.0.as_deref().filter(|s| !s.is_empty()).unwrap_or(nick.name());
+        let display = self.ra_nick(id).shown();
         let mut out = format!(
             "{display} has <color=#65dbeb>{danger}</color> danger stacks. <color=#80eb65>x{multiplier}</color> stat boost."
         );

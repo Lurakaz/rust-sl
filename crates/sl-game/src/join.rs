@@ -34,7 +34,7 @@ pub(crate) struct Session {
     identity: Option<reports::Identity>,
     /// `CheaterReport._commandRateLimit` and `_reportedPlayers`.
     reports: std::collections::VecDeque<f64>,
-    reported: std::collections::HashSet<u32>,
+    reported: crate::HashSet<u32>,
     unverified_seconds: Option<f32>,
     pub(crate) user: Option<String>,
     nick_set: bool,
@@ -516,14 +516,24 @@ impl World {
             .verify(response, &challenge, player, endpoint, &addr)
         {
             Ok(a) => a,
-            Err(reason) => {
-                srv.kick(c, &format!("Authentication failure: {reason}"));
+            Err(refusal) => {
+                self.refuse(srv, n, &addr, refusal);
                 return;
             }
         };
+        tracing::info!(
+            "{} authenticated from endpoint {endpoint}. Player ID assigned: {player}. Auth token serial number: {}.",
+            accepted.user,
+            accepted.serial
+        );
         if !self.auth.config.same_account_joining {
-            for other in self.sessions.values() {
+            for (&id, other) in &self.sessions {
                 if other.conn != c && other.user.as_ref() == Some(&accepted.user) {
+                    tracing::info!(
+                        "Player {} ({}, {addr}) has been kicked from the server, because he has just joined the server again from IP address {addr}.",
+                        accepted.user,
+                        self.player_id(id).unwrap_or_default()
+                    );
                     srv.kick(
                         other.conn,
                         "Only one player instance of the same player is allowed.",
@@ -533,7 +543,6 @@ impl World {
         }
         self.new_players.push(accepted.new_player);
         self.publish_id(n, accepted.synced);
-        self.edit::<NicknameSync>(n, 3, 8).nick = Text(Some(accepted.nick.clone()));
         let session = self.sessions.get_mut(&n).unwrap();
         for msg in accepted.mute_notices.notices() {
             session.channel.console(srv, c, &format!("red#{msg}"));
@@ -543,35 +552,21 @@ impl World {
         session.bypass_bans = accepted.bypass_bans;
         session.mutes = accepted.mutes;
         srv.send_bytes(c, wire::mute_message(session.mutes.0).as_slice(), RELIABLE);
+        let authenticated = format!(
+            "{} authenticated from endpoint {endpoint}. Player ID assigned: {player}. Auth token serial number: {}.",
+            accepted.user, accepted.serial
+        );
         session.user = Some(accepted.user);
         session.nick_set = true;
         session.channel.key = Some(accepted.key);
-        session.channel.console(
-            srv,
-            c,
-            &format!(
-                "green#Hi {}! You have been authenticated on this server.",
-                accepted.nick
-            ),
-        );
-        let logged = self.logged_name(n);
-        let peer = srv.connection(c).map(|c| (c.addr.to_string(), c.address())).unwrap_or_default();
-        let session = &self.sessions[&n];
-        let mut lines = vec![format!(
-            "{} authenticated from endpoint {}. Player ID assigned: {}. Auth token serial number: {}.",
-            session.user.as_deref().unwrap_or_default(),
-            peer.0,
-            self.player_id(n).unwrap_or_default(),
-            accepted.serial
-        )];
-        tracing::info!("{}", lines[0]);
-        lines.push(format!("Nickname of {} is now {}.", session.user.as_deref().unwrap_or_default(), accepted.nick));
-        if session.do_not_track {
-            lines.push(format!("{logged} connected from IP address {} sent Do Not Track signal.", peer.1));
+        self.log_connection(&authenticated);
+        self.update_nickname(srv, n, accepted.nick);
+        if accepted.do_not_track {
+            let text = format!("{} connected from IP address {addr} sent Do Not Track signal.", self.logged_name(n));
+            self.log_connection(&text);
         }
-        for text in lines {
-            self.log(crate::server_logs::Module::Networking, crate::server_logs::Type::ConnectionUpdate, &text);
-        }
+        let hello = format!("green#Hi {}! You have been authenticated on this server.", self.ra_nick(n).name());
+        self.sessions.get_mut(&n).unwrap().channel.console(srv, c, &hello);
         self.refresh_real_id(srv, n);
         self.settings_joined(srv, n);
         self.late_join(srv, n);
@@ -591,9 +586,9 @@ impl World {
                 session.badge = badge.signed;
                 if session.badge.is_some() {
                     if cover == Some(true) && session.preference != 1 {
-                        session.channel.console(srv,c,"yellow#Your global badge is covered by server badge. Use \".gtag\" to show it.");
+                        session.channel.console(srv,c,"yellow#Your global badge is covered by server badge. Use \".gtag\" command in the game console to show your global badge.");
                     } else if badge.hidden {
-                        session.channel.console(srv,c,"yellow#Your global badge has been granted, but it's hidden. Use \".gtag\" to show it.");
+                        session.channel.console(srv,c,"yellow#Your global badge has been granted, but it's hidden. Use \".gtag\" command in the game console to show your global badge.");
                         if let Some(text) = session.global_text.clone() {
                             self.hide_tag(srv, n, true, text, false);
                         }
@@ -612,6 +607,102 @@ impl World {
                 &format!("red#Your global badge token is invalid. Reason: {reason}"),
             ),
             Ok(None) => {}
+        }
+    }
+    /// RejectAuthentication and the kicks of CheckBans.
+    fn refuse(&mut self, srv: &mut Server, n: u32, addr: &str, refusal: auth::Refusal) {
+        use auth::Refusal;
+        let failed = |user: Option<String>, reason: &str| {
+            let user = user.as_deref().unwrap_or("(unknown)");
+            format!("Player {user} ({addr}) failed to authenticate: {reason}")
+        };
+        let (message, console, log) = match refusal {
+            Refusal::Kicked { message, console, log } => (message, console, log),
+            Refusal::Rejected { reason, user, mut console } => {
+                let message = format!("Authentication failure: {reason}");
+                console.push(message.clone());
+                (message, console, failed(user, &reason))
+            }
+            Refusal::Exception(cause) => {
+                tracing::error!("Exception during authentication (client address: {addr}): {cause}");
+                let reason = "server exception during authentication!";
+                let message = format!("Authentication failure: {reason}");
+                (message.clone(), vec![message], failed(None, reason))
+            }
+        };
+        tracing::info!("{log}");
+        let session = self.sessions.get_mut(&n).unwrap();
+        for line in console {
+            session.channel.console(srv, session.conn, &format!("red#{line}"));
+        }
+        srv.kick(session.conn, &message);
+    }
+    fn log_connection(&mut self, text: &str) {
+        self.log(crate::server_logs::Module::Networking, crate::server_logs::Type::ConnectionUpdate, text);
+    }
+    /// NicknameSync.UpdateNickname.
+    fn update_nickname(&mut self, srv: &mut Server, n: u32, nick: std::result::Result<String, auth::BadNick>) {
+        use auth::BadNick;
+        /// 50 years, in seconds.
+        const FOREVER: i64 = 1_577_847_600;
+        let bad = match nick {
+            Ok(nick) => return self.set_nick(n, nick),
+            Err(bad) => bad,
+        };
+        let conn = self.sessions[&n].conn;
+        let addr = srv.connection(conn).map(|c| c.address()).unwrap_or_default();
+        let ban = match bad {
+            BadNick::Null => Some(("passing null name", "Null name")),
+            BadNick::TooLong => Some(("passing a too long name", "Too long name")),
+            BadNick::Empty => None,
+        };
+        if let Some((why, reason)) = ban {
+            tracing::info!("Banned {addr} for {why}.");
+            if let Err(e) = self.ban_player(srv, None, n, FOREVER, reason) {
+                tracing::error!("Failed to ban {addr}: {e}");
+            }
+        } else {
+            tracing::info!("Kicked {addr} for having an empty name.");
+            srv.kick(conn, "You may not have an empty name.");
+        }
+        self.set_nick(n, bad.nick().into());
+    }
+    /// NicknameSync.SetNick, with the filter of the server config.
+    fn set_nick(&mut self, n: u32, nick: String) {
+        let config = &self.auth.config;
+        let mut shown = None;
+        if !config.nickname_filter.is_empty() {
+            // .NET patterns may look around, which the regex crate cannot.
+            match fancy_regex::Regex::new(&format!("(?i){}", config.nickname_filter)) {
+                Ok(filter) => {
+                    shown = Some(match filter.try_replacen(&nick, 0, config.nickname_filter_replacement.as_str()) {
+                        Ok(text) => text.into_owned(),
+                        Err(e) => {
+                            tracing::error!("Error when filtering nick {nick}: {e}");
+                            "(filter failed)".into()
+                        }
+                    });
+                }
+                Err(e) => tracing::error!("Invalid nickname_filter: {e}"),
+            }
+        }
+        let user = self.sessions.get(&n).and_then(|s| s.user.as_deref()).unwrap_or_default();
+        let text = format!("Nickname of {user} is now {nick}.");
+        if let Some(shown) = shown.filter(|shown| *shown != nick) {
+            self.edit::<NicknameSync>(n, 3, 16).display = Text(Some(shown));
+        }
+        self.edit::<NicknameSync>(n, 3, 8).nick = Text(Some(nick));
+        tracing::info!("{text}");
+        self.log_connection(&text);
+    }
+    /// CharacterClassManager.SyncServerCmdBinding.
+    fn sync_bindings(&self, srv: &mut Server, n: u32) {
+        const CHANGE: &str = "System.Void CharacterClassManager::TargetChangeCmdBinding(UnityEngine.KeyCode,System.String)";
+        for (key, command) in self.bindings.iter().filter(|(_, c)| c.starts_with(['.', '/'])) {
+            let mut w = NetworkWriter::new();
+            w.write_i32(*key);
+            w.write_string(Some(command)).unwrap();
+            target(srv, n, 1, CHANGE, w.as_slice());
         }
     }
     fn start_hubs(&mut self, srv: &mut Server) {
@@ -706,25 +797,7 @@ impl World {
                     session.channel.reply(srv, session.conn, false, denied);
                     return Ok(());
                 }
-                let clean = text
-                    .replace('~', "-")
-                    .replace('<', "[")
-                    .replace(r"\u003c", "[")
-                    .replace('>', "]")
-                    .replace(r"\u003e", "]");
-                let clean = clean.trim();
-                if clean.chars().any(|c| c != '@' && !c.is_whitespace()) {
-                    let content = format!("{n}!{}", bounded_chat(clean));
-                    let text = format!("[{}] {}", self.sender_name(Some(n)), bounded_chat(clean));
-                    self.logs.add(crate::server_logs::Module::Administrative, crate::server_logs::Type::AdminChat, &text);
-                    for target in self
-                        .sessions
-                        .values_mut()
-                        .filter(|s| s.admin_chat && s.user.is_some())
-                    {
-                        target.channel.admin_chat(srv, target.conn, &content);
-                    }
-                }
+                self.admin_chat(srv, Some(n), &text);
             }
             Message::RemoteAdmin(query) if permissions::access(session.permissions).0 => {
                 self.process_query(srv, n, &query);
@@ -732,6 +805,28 @@ impl World {
             _ => {}
         }
         Ok(())
+    }
+
+    /// CommandProcessor.ProcessAdminChat, after the permission check.
+    pub(crate) fn admin_chat(&mut self, srv: &mut Server, n: Option<u32>, text: &str) {
+        let clean = text
+            .replace('~', "-")
+            .replace('<', "[")
+            .replace(r"\u003c", "[")
+            .replace('>', "]")
+            .replace(r"\u003e", "]");
+        let clean = clean.trim();
+        if !clean.chars().any(|c| c != '@' && !c.is_whitespace()) {
+            return;
+        }
+        let clean = bounded_chat(clean);
+        let name = self.sender_name(n);
+        tracing::info!("[AC {name}] {clean}");
+        self.log(crate::server_logs::Module::Administrative, crate::server_logs::Type::AdminChat, &format!("[{name}] {clean}"));
+        let content = format!("{}!{clean}", n.or(self.host).unwrap_or_default());
+        for target in self.sessions.values_mut().filter(|s| s.admin_chat && s.user.is_some()) {
+            target.channel.admin_chat(srv, target.conn, &content);
+        }
     }
 
     /// BanPlayer.ValidateNick.
@@ -802,11 +897,7 @@ impl World {
             )
         };
         if let Some(host) = self.host.filter(|_| broadcast) {
-            let combined = self
-                .get::<NicknameSync>(target, 3)
-                .and_then(|n| n.display.0.as_deref())
-                .filter(|d| !d.is_empty())
-                .map_or_else(|| name.to_owned(), |d| format!("{d} ({name})"));
+            let combined = self.ra_nick(target).combined();
             let mut body = NetworkWriter::new();
             body.write_string(Some(&template.replace("%nick%", &combined)))
                 .map_err(std::io::Error::other)?;
@@ -931,6 +1022,7 @@ impl Game for World {
         self.send_scp1509(srv, c);
         self.send_micro_hids(srv, c);
         self.send_keycards(srv, c);
+        self.send_inspections(srv, c);
         if !self.auth.config.online_mode {
             self.settings_joined(srv, n);
             self.late_join(srv, n);
@@ -1005,7 +1097,8 @@ impl Game for World {
             }
             (Some(n), Incoming::Setting(s)) => self.sessions.get_mut(&n).unwrap().settings.apply(s),
             (None, Incoming::Setting(s)) => self.pending_settings.entry(c).or_default().apply(s),
-            _ => {} // TODO: gameplay handlers
+            // The rest needs a hub.
+            _ => {}
         }
         Ok(())
     }
@@ -1065,9 +1158,11 @@ impl Game for World {
             }
             Action::Nick(name) if !self.auth.config.online_mode && !session.nick_set => {
                 session.nick_set = true;
-                match auth::clean_nick(name.as_deref().unwrap_or_default(), true) {
-                    Ok(nick) => self.edit::<NicknameSync>(n, 3, 8).nick = Text(Some(nick)),
-                    Err(e) => srv.kick(c, e),
+                let nick = auth::clean_nick(name.as_deref(), true);
+                let joined = nick.is_ok();
+                self.update_nickname(srv, n, nick);
+                if joined && self.auth.config.enable_sync_command_binding {
+                    self.sync_bindings(srv, n);
                 }
             }
             Action::Preferences {
@@ -1105,6 +1200,7 @@ impl Game for World {
                 self.edit::<ServerTime>(host, 14, 1).seconds = now;
             }
         }
+        self.metrics.time = self.round_length(srv) as f32;
         self.start_hubs(srv);
         self.update_lobby(srv, dt);
         self.update_kept_items(srv, dt);
@@ -1157,21 +1253,73 @@ mod tests {
 
     impl App for World {}
 
+    use sl_auth::bans::{BanHandler, BanType};
+    struct Store(BanHandler);
+    impl crate::Moderation for Store {
+        fn verified(&self) -> bool {
+            true
+        }
+        fn bans(&self) -> Option<&BanHandler> {
+            Some(&self.0)
+        }
+        fn muted(&self, _: &str, _: bool) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_nicknames_and_global_bans_ban_the_address() {
+        use crate::{auth::BadNick, test_support::Lobby};
+        use base64::Engine;
+        let config = sl_config::GameConfig {
+            ip_banning: true,
+            nickname_filter: r"\bnorth(?!star)\w*".into(),
+            nickname_filter_replacement: "***".into(),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join(format!("sl-nick-{}", rand::random::<u64>()));
+        let mut l = Lobby::new(5, config).await;
+        l.world.auth.moderation = Some(std::sync::Arc::new(Store(BanHandler::open(&dir).unwrap())));
+        let [a, null, empty, staff, cheater] = l.players[..] else { unreachable!() };
+        for (id, address) in [(null, "192.0.2.1"), (empty, "192.0.2.2"), (cheater, "192.0.2.3")] {
+            let conn = l.conn(id);
+            l.server.connection_mut(conn).unwrap().ip_override = Some(address.into());
+        }
+        let kicked = |l: &Lobby, id| l.server.connection(l.conn(id)).is_none_or(|c| !c.is_ready);
+        for id in l.players.clone() {
+            let conn = l.conn(id);
+            l.server.connection_mut(conn).unwrap().is_ready = true;
+        }
+
+        // The filter only changes the name the others see.
+        l.world.update_nickname(&mut l.server, a, Ok("I am NorthWood".into()));
+        assert_eq!(l.world.ra_nick(a).name(), "I am NorthWood");
+        assert_eq!(l.world.ra_nick(a).shown(), "I am ***<color=#855439>*</color>");
+        l.world.update_nickname(&mut l.server, a, Ok("Northstar".into()));
+        assert_eq!(l.world.ra_nick(a).name(), "Northstar");
+
+        l.world.update_nickname(&mut l.server, null, Err(BadNick::Null));
+        l.world.update_nickname(&mut l.server, empty, Err(BadNick::Empty));
+        assert!(kicked(&l, null) && kicked(&l, empty) && !kicked(&l, a));
+        let bans = BanHandler::open(&dir).unwrap();
+        assert_eq!(bans.query(BanType::Ip, "192.0.2.1").unwrap().reason, "Null name");
+        assert!(bans.query(BanType::Ip, "192.0.2.2").is_none());
+
+        // gban-kick belongs to the global banning team.
+        let message = base64::engine::general_purpose::STANDARD.encode("Cheating");
+        let cmd = format!("gban-kick {}. {message}", l.world.player_id(cheater).unwrap());
+        l.world.sessions.get_mut(&staff).unwrap().permissions = u32::MAX.into();
+        l.world.process_query(&mut l.server, staff, &cmd);
+        assert!(!kicked(&l, cheater));
+        l.world.sessions.get_mut(&staff).unwrap().global_kick = true;
+        l.world.process_query(&mut l.server, staff, &cmd);
+        assert!(kicked(&l, cheater));
+        assert!(bans.query(BanType::Ip, "192.0.2.3").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn timed_ban_uses_permission_tier_and_persists_both_ids() {
-        use sl_auth::bans::{BanHandler, BanType};
-        struct Store(BanHandler);
-        impl crate::Moderation for Store {
-            fn verified(&self) -> bool {
-                true
-            }
-            fn bans(&self) -> Option<&BanHandler> {
-                Some(&self.0)
-            }
-            fn muted(&self, _: &str, _: bool) -> bool {
-                false
-            }
-        }
         let dir = std::env::temp_dir().join(format!("sl-ra-{}", rand::random::<u64>()));
         let store = std::sync::Arc::new(Store(BanHandler::open(&dir).unwrap()));
         let (net, _events) = NetManager::start(NetConfig {

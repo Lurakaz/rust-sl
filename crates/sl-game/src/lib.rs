@@ -1,6 +1,21 @@
 //! Server-side game state and Mirror callbacks.
 #![forbid(unsafe_code)]
 
+/// Keys are ids the server hands out, so nobody can pick colliding ones.
+type HashMap<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
+
+/// Mathf.Clamp. `f32::clamp` panics when the bounds are NaN or out of order.
+pub(crate) fn clamp(value: f32, min: f32, max: f32) -> f32 {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    }
+}
+type HashSet<K> = std::collections::HashSet<K, rustc_hash::FxBuildHasher>;
+
 mod achievements;
 mod afk;
 mod audio_log;
@@ -25,13 +40,19 @@ mod join;
 mod movement;
 pub use movement::{MovementEffect, MovementModifiers, RoleOverride, Scp096State, VisibilityEvent, VisibilityLinks};
 mod layout;
+mod metrics;
+mod mouse;
 mod landline;
 mod outlines;
 mod server_logs;
 mod server_name;
 pub use server_logs::LogOutput;
-pub use layout::Holiday;
+pub use layout::{geometry::prepare_physics, Holiday};
+/// TimeManager.Maximum Allowed Timestep in globalgamemanagers: the longest Time.deltaTime.
+pub const MAX_FRAME_TIME: f32 = 1. / 3.;
 mod permissions;
+mod query;
+pub use query::{QueryOutput, QueryRights};
 pub mod roles;
 mod round;
 pub use round::{LeadingTeam, NextRoundAction, RoundEvent, RoundRestartMessage, RoundRestartType, SumInfo};
@@ -52,6 +73,10 @@ mod state;
 // Cooldowns are shared by the remaining SCP abilities.
 #[allow(dead_code)]
 mod subroutines;
+#[cfg(test)]
+mod hostile;
+#[cfg(test)]
+mod load;
 #[cfg(test)]
 mod test_support;
 // Item effects use the remaining AHP and stamina mutators.

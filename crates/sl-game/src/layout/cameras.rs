@@ -1,8 +1,9 @@
 //! MapGenerationPhase.ParentRoomRegistration. IDs are one-based and shared
 //! by all active Scp079InteractableBase instances, including speakers.
+use crate::HashMap;
 use super::{room_coords, Layout, Vec3};
 use serde::Deserialize;
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Deserialize, Copy, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]

@@ -71,6 +71,8 @@ pub struct Footprint {
     pub hub: Option<u32>,
     pub is_set: bool,
     pub net_id: u32,
+    /// LifeIdentifier.
+    pub life: u32,
     pub role: Role,
     pub unit: u8,
     pub nickname: Option<String>,
@@ -82,6 +84,7 @@ impl Default for Footprint {
             hub: None,
             is_set: false,
             net_id: 0,
+            life: 0,
             role: Role::Scp173,
             unit: 0,
             nickname: None,
@@ -655,11 +658,12 @@ impl World {
         };
         let nick = self
             .get::<crate::state::NicknameSync>(id, 3)
-            .and_then(|n| n.nick.0.clone());
+            .map(|n| n.name().to_owned());
         Footprint {
             hub: Some(id),
             is_set: true,
             net_id: id,
+            life: role.life,
             role: role.role,
             unit: if role.role.is_human() { role.unit } else { 0 },
             nickname: Some(nick.unwrap_or_default()),
@@ -801,11 +805,7 @@ impl World {
         self.effect_modifiers(srv, id, h);
         if let Some(f) = h.kind.firearm().filter(|_| h.damage > 0.) {
             if let Some(efficacy) = self.armor_efficacy(id, h.hitbox) {
-                let shield = self
-                    .stats(id)
-                    .unwrap()
-                    .cur(StatId::HumeShield)
-                    .clamp(0., h.damage);
+                let shield = crate::clamp(self.stats(id).unwrap().cur(StatId::HumeShield), 0., h.damage);
                 let penetration = (f.penetration * 100.).round_ties_even() as i32;
                 h.damage = armored_damage(efficacy, h.damage - shield, penetration) + shield;
             }
@@ -1153,6 +1153,7 @@ mod tests {
             hub: Some(7),
             is_set: true,
             net_id: 7,
+            life: 1,
             role: Role::NtfSergeant,
             unit: 1,
             nickname: Some("Bob".into()),

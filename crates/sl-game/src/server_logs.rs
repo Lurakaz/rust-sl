@@ -21,6 +21,7 @@ pub(crate) enum Type {
     Teamkill,
     Suicide,
     AdminChat,
+    Query,
 }
 /// ServerLogs.Modules.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +51,7 @@ impl Type {
             Self::Teamkill => "Teamkill",
             Self::Suicide => "Suicide",
             Self::AdminChat => "AdminChat",
+            Self::Query => "Query",
         }
     }
 }
@@ -77,6 +79,8 @@ pub enum LogOutput {
     /// StartLogging: a new `Round <time>.txt`.
     Start(String),
     Line(String),
+    /// MetricsAggregator: a `Metrics/<port>/Round <time>.json`.
+    Metrics { name: String, text: String },
 }
 
 /// `now`, in local time where the platform tells the offset.
@@ -123,6 +127,10 @@ impl ServerLogs {
         let line = format!("{} | {:<19} | {:<14} | {text}", stamp(now()), kind.text(), module.text());
         self.pending.push(line.clone());
         self.output.push(LogOutput::Line(line));
+    }
+
+    pub(crate) fn push(&mut self, output: LogOutput) {
+        self.output.push(output);
     }
 
     /// ServerLogs.StartLogging, from CharacterClassManager.Start of the host.
@@ -260,6 +268,7 @@ impl World {
             if self.logs.console_live {
                 tracing::info!("{line}");
             }
+            self.query.print_log(&line);
             for id in &self.logs.live {
                 if let Some(s) = self.sessions.get_mut(id) {
                     s.channel.ra_response(srv, s.conn, true, true, &line, "");
@@ -273,10 +282,11 @@ impl World {
     }
 
     pub fn console_subscribed(&self) -> bool {
-        !self.logs.console.is_empty()
+        !self.logs.console.is_empty() || self.query.console_subscribed()
     }
     /// ServerConsole.PrintOnOutputs of a line printed on the server console.
     pub fn print_console(&mut self, srv: &mut Server, line: &str) {
+        self.query.print_console(line);
         for id in &self.logs.console {
             if let Some(s) = self.sessions.get_mut(id) {
                 s.channel.ra_response(srv, s.conn, true, true, line, "");
@@ -296,7 +306,7 @@ mod tests {
             .into_iter()
             .filter_map(|o| match o {
                 LogOutput::Line(text) => Some(text.split_once(" | ").unwrap().1.into()),
-                LogOutput::Start(_) => None,
+                _ => None,
             })
             .collect()
     }

@@ -1,12 +1,12 @@
 //! TapeItem (ItemType.SCP1507Tape) and Scp1507Spawner: the tape turns its user
 //! into the Alpha flamingo and the waiting spectators into its flock.
+use crate::HashMap;
 use super::{firearms::autosync, ItemType, World};
 use crate::{
     blockers::blocked::ITEM_PRIMARY_ACTION,
     roles::{PlayerRoleManager, RoleChangeReason, RoleTypeId as Role},
 };
 use sl_core::Server;
-use std::collections::HashMap;
 
 /// TapeItem.DestroyTime.
 const DESTROY_TIME: f32 = 7.6;

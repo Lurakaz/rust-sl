@@ -72,7 +72,7 @@ impl Trace {
         let (lo, hi) = self.bounds(layout, fallback, seconds, ignore_teleports);
         std::array::from_fn(|i| {
             let extra = forecast.map_or(lo[i], |p| p[i]);
-            claim[i].clamp(lo[i].min(extra), hi[i].max(extra))
+            crate::clamp(claim[i], lo[i].min(extra), hi[i].max(extra))
         })
     }
 
@@ -106,7 +106,7 @@ impl Trace {
             };
             let (lo, hi) = range.get_or_insert((position, position));
             if !ignore_teleports {
-                let nearest: [f32; 3] = std::array::from_fn(|i| position[i].clamp(lo[i], hi[i]));
+                let nearest: [f32; 3] = std::array::from_fn(|i| crate::clamp(position[i], lo[i], hi[i]));
                 if (Vector::from(position) - Vector::from(nearest)).norm_squared() > 50. * 50. {
                     break;
                 }
@@ -469,7 +469,7 @@ impl World {
 pub(crate) struct Melee {
     pub(crate) camera: Vector<f32>,
     pub(crate) rotation: rapier3d::na::UnitQuaternion<f32>,
-    claims: std::collections::HashMap<u32, Vector<f32>>,
+    claims: crate::HashMap<u32, Vector<f32>>,
     /// The first target the client named.
     reported: Option<u32>,
 }
@@ -522,7 +522,7 @@ impl World {
             return None;
         }
         let camera = origin + Vector::y() * self.movement.motors.get(&id)?.camera_height();
-        let mut claims = std::collections::HashMap::new();
+        let mut claims = crate::HashMap::default();
         let mut reported = None;
         let mut left = if counted { usize::from(r.read_u8().ok()?) } else { usize::MAX };
         while left > 0 && r.remaining() > 0 {

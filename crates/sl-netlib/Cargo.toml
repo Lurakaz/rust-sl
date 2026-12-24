@@ -1,6 +1,6 @@
 [package]
 name = "sl-netlib"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "LiteNetLib (protocol 13, SCP:SL fork) wire-compatible UDP transport"

@@ -26,7 +26,7 @@ impl World {
     /// NicknameSync.DisplayName.
     fn display_name(&self, id: u32) -> String {
         let name = self.get::<crate::state::NicknameSync>(id, 3);
-        name.and_then(|n| n.display.0.clone().or_else(|| n.nick.0.clone())).unwrap_or_default()
+        name.map(|n| n.shown()).unwrap_or_default()
     }
     fn hub_footprint(&self, id: u32) -> Hub {
         (self.display_name(id), self.current_role(id).map_or(Role::None, |r| r.role))

@@ -2,6 +2,7 @@
 //! synchronized, but corpse abilities measure to LinkedRigidbodiesTransforms.
 //! Players pass through the bodies: the Ragdoll layer collides with neither
 //! Player nor Hitbox.
+use crate::HashMap;
 use crate::{
     damage::{DamageHandler, Hitbox, Kind, Scp3114Attack},
     inventory::pickups::shapes::{colliders, reach, RawCollider},
@@ -16,7 +17,7 @@ use rapier3d::{
 use serde::Deserialize;
 use sl_core::Server;
 use sl_physics::{Joint, Part, Simulation, State};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 type Vector = Vector3Of<f32>;
 

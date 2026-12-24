@@ -1,4 +1,5 @@
 //! Scp127VoiceLineManagerModule and the Scp127VoiceTriggerBase modules.
+use crate::{HashMap, HashSet};
 use super::{Ctx, ItemType, World};
 use crate::{
     roles::{Faction, RoleTypeId as Role},
@@ -6,7 +7,6 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::NetworkWriter;
-use std::collections::{HashMap, HashSet};
 
 pub(super) const MANAGER: &str = "Scp127VoiceLineManagerModule";
 const OWNER_REGISTERED: u8 = 0;

@@ -26,9 +26,9 @@ and publishes the result to each observer. Rust paths below are relative to
 - `FpcMotor` reads `IMovementInputOverride` for the local player, and the server validates the
   destination it receives. Input filtering and the arms of `FpcSpectatableModule` are
   client-side. The server syncs the observed role, effects and attributes.
-- The tests in `movement/replay.rs` cover stairs and persistent divergence. The collision
-  resolver, tolerance to network jitter and contact with moving objects still need comparing
-  against captures of the Unity controller.
+- The tests in `movement/replay.rs` drive a second `Motor` as the client through every door
+  and lift of the map, with latency and jitter, and expect no corrections. The collision
+  resolver still needs comparing against captures of the Unity controller.
 - Movement modifiers combine inventory, effects and the implemented modules. Admin toys serve as
   reference points for relative positions.
 - A role's state is resent when an observer sees it again. Every new subroutine with

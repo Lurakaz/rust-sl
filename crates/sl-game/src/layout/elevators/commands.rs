@@ -61,19 +61,13 @@ impl World {
             .to_ascii_lowercase();
         let args = args.get(1..).unwrap_or_default();
         let teleport = matches!(kind.as_str(), "teleport" | "t" | "tp" | "goto" | "tele");
-        if let CommandSender::Player(id) = sender {
-            let (bit, permission) = if teleport {
-                (0x4000, "PlayersManagement")
-            } else {
-                (0x2000, "FacilityManagement")
-            };
-            if !self
-                .sessions
-                .get(&id)
-                .is_some_and(|s| s.permissions & bit != 0)
-            {
-                return (false,format!("You don't have permissions to execute this command.\nRequired permission: {permission}"));
-            }
+        let (bit, permission) = if teleport {
+            (0x4000, "PlayersManagement")
+        } else {
+            (0x2000, "FacilityManagement")
+        };
+        if self.sender_permissions(sender.player()) & bit == 0 {
+            return (false, format!("You don't have permissions to execute this command.\nRequired permission: {permission}"));
         }
         if teleport {
             return self.elevator_teleport(srv, args);

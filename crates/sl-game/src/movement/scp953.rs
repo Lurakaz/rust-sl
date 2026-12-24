@@ -426,7 +426,7 @@ pub(crate) struct Den {
     /// Scp953MilitaryDisguise.IsUnlocked.
     unlocked: [bool; 6],
     /// PlayerRoleManager.PreviousRoleFootprint.
-    previous: std::collections::HashMap<u32, Footprint>,
+    previous: crate::HashMap<u32, Footprint>,
     /// InfiniteEssenceCommand.IsActive.
     infinite_essence: bool,
     lines: voice::Lines,
@@ -575,8 +575,7 @@ impl World {
         footprint
             .hub
             .and_then(|hub| self.get::<crate::state::NicknameSync>(hub, 3))
-            .and_then(|n| n.display.0.clone())
-            .filter(|n| !n.is_empty())
+            .map(|n| n.shown())
             .or_else(|| footprint.nickname.clone())
             .unwrap_or_default()
     }

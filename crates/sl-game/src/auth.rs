@@ -21,6 +21,45 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 type Check<T> = Result<T, &'static str>;
+
+/// Why PlayerAuthenticationManager refuses a player.
+#[derive(Debug, PartialEq)]
+pub enum Refusal {
+    /// RejectAuthentication: the reason, the user when known and red lines for the
+    /// game console of the client.
+    Rejected { reason: String, user: Option<String>, console: Vec<String> },
+    /// CheckBans: the disconnection message, red lines for the client and what the
+    /// server console says.
+    Kicked { message: String, console: Vec<String>, log: String },
+    /// What the original throws while it reads the response.
+    Exception(&'static str),
+}
+impl From<&'static str> for Refusal {
+    fn from(cause: &'static str) -> Self {
+        Self::Exception(cause)
+    }
+}
+fn rejected(reason: impl Into<String>, user: Option<&str>) -> Refusal {
+    Refusal::Rejected { reason: reason.into(), user: user.map(Into::into), console: Vec::new() }
+}
+
+/// Names NicknameSync refuses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BadNick {
+    Null,
+    TooLong,
+    Empty,
+}
+impl BadNick {
+    /// The nickname the player gets instead.
+    pub fn nick(self) -> &'static str {
+        match self {
+            Self::Null => "(null)",
+            Self::TooLong => "(too long)",
+            Self::Empty => "Empty Name",
+        }
+    }
+}
 pub trait Moderation: Send + Sync {
     fn verified(&self) -> bool;
     /// Whether `ServerConsole.Password`, the verification token, is set.
@@ -145,25 +184,33 @@ impl Signed {
             signature: string(r)?,
         })
     }
-    fn verify(&self, key: &ecdsa::PublicKey, usage: &str, test: bool) -> Check<Token> {
+    /// TryGetToken.
+    fn verify(&self, key: &ecdsa::PublicKey, usage: &str, test: bool) -> Result<Token, Refusal> {
         if !ecdsa::verify_b64(&self.token, &self.signature, key) {
-            return Err("invalid token signature");
+            return Err(rejected(format!("invalid signature of token used for {usage}"), None));
         }
         let json = STANDARD
             .decode(&self.token)
             .map_err(|_| "invalid token encoding")?;
         let t: Token = serde_json::from_slice(&json).map_err(|_| "invalid token JSON")?;
-        if t.token_version != 2 || t.usage != usage || (t.test_signature && !test) {
-            return Err("invalid token type");
+        let error = |reason: String| Err(rejected(reason, t.user_id.split('$').next()));
+        if t.token_version != 2 {
+            return error(format!("invalid token version. Expected: 2, got: {}", t.token_version));
+        }
+        if t.usage != usage {
+            return error(format!("invalid token usage. Expected: {usage}, got: {}", t.usage));
         }
         let parse =
             |s: &str| OffsetDateTime::parse(s, &Rfc3339).map_err(|_| "invalid token timestamp");
         let now = OffsetDateTime::now_utc();
         if parse(&t.expiration_time)? < now {
-            return Err("expired token");
+            return error(format!("expired token used for {usage}"));
         }
         if parse(&t.issuance_time)? > now + time::Duration::minutes(20) {
-            return Err("non-issued token");
+            return error(format!("non-issued token used for {usage}"));
+        }
+        if t.test_signature && !test {
+            return error(format!("test-only token used for {usage}"));
         }
         Ok(t)
     }
@@ -174,13 +221,14 @@ fn nickname(t: &Token) -> Check<String> {
         .map_err(|_| "invalid nickname encoding")?;
     String::from_utf8(bytes).map_err(|_| "invalid nickname")
 }
-pub fn clean_nick(name: &str, offline: bool) -> Check<String> {
-    clean_utf16(&name.encode_utf16().collect::<Vec<_>>(), offline)
+/// NicknameSync.UpdateNickname, and CmdSetNick when `offline`.
+pub fn clean_nick(name: Option<&str>, offline: bool) -> Result<String, BadNick> {
+    clean_utf16(&name.ok_or(BadNick::Null)?.encode_utf16().collect::<Vec<_>>(), offline)
 }
 
-fn clean_utf16(name: &[u16], offline: bool) -> Check<String> {
+fn clean_utf16(name: &[u16], offline: bool) -> Result<String, BadNick> {
     if name.len() > 1024 {
-        return Err("name too long");
+        return Err(BadNick::TooLong);
     }
     use icu_properties::{
         props::{GeneralCategory, GeneralCategoryGroup as G},
@@ -215,7 +263,7 @@ fn clean_utf16(name: &[u16], offline: bool) -> Check<String> {
         }
     }
     if !printable {
-        return Err("empty name");
+        return Err(BadNick::Empty);
     }
     fn sanitize(s: &str) -> String {
         s.replace('<', "＜")
@@ -233,8 +281,7 @@ fn clean_utf16(name: &[u16], offline: bool) -> Check<String> {
     if matches!(units.last(), Some(0xd800..=0xdbff)) {
         units.pop();
     }
-    let nick = String::from_utf16(&units).map_err(|_| "invalid UTF-16 nickname")?;
-    Ok(sanitize(&nick))
+    Ok(sanitize(&String::from_utf16_lossy(&units)))
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -293,13 +340,13 @@ pub struct Accepted {
     pub signed: Signed,
     pub pem: String,
     pub new_player: NewPlayer,
-    pub nick: String,
+    pub nick: Result<String, BadNick>,
     pub serial: String,
     pub key: [u8; 32],
-    pub badge: Check<Option<Badge>>,
+    pub badge: Result<Option<Badge>, String>,
 }
 
-fn check_ip(t: &Token, addr: &str, cfg: &GameConfig) -> Check<()> {
+fn check_ip(t: &Token, addr: &str, cfg: &GameConfig) -> Result<(), Refusal> {
     if !cfg.enforce_same_ip || t.skip_ip_check || t.request_ip.as_deref() == Some("N/A") {
         return Ok(());
     }
@@ -318,7 +365,15 @@ fn check_ip(t: &Token, addr: &str, cfg: &GameConfig) -> Check<()> {
     {
         return Ok(());
     }
-    Err("authentication token issued to a different IP address")
+    Err(Refusal::Kicked {
+        message: "Authentication token has been issued to a different IP address. You can find details in the game console.".into(),
+        console: vec![
+            "Authentication token has been issued to a different IP address.".into(),
+            format!("Your IP address: {addr}"),
+            format!("Issued to: {expected}"),
+        ],
+        log: "Player kicked due to IP addresses mismatch.".into(),
+    })
 }
 
 pub struct Response {
@@ -355,15 +410,24 @@ impl Auth {
     pub fn verified(&self) -> bool {
         self.moderation.as_ref().is_some_and(|m| m.verified())
     }
-    fn check_bans(&self, user: &str, bypass: bool, global: Option<&str>) -> Check<Mutes> {
+    fn check_bans(&self, user: &str, bypass: bool, global: Option<&str>) -> Result<Mutes, Refusal> {
         let verified = self.verified();
         let local = self.moderation.as_ref();
         if !(verified && bypass) && local.is_some_and(|m| m.banned(user)) {
-            return Err("You are banned from this server.");
+            return Err(Refusal::Kicked {
+                message: "You are banned from this server.".into(),
+                console: vec!["You are banned from this server.".into()],
+                log: "Player kicked due to local UserID ban.".into(),
+            });
         }
         if (verified || self.config.use_global_bans) && !matches!(global, Some("NO" | "M1" | "M2"))
         {
-            return Err("global ban");
+            let ban = global.unwrap_or_default();
+            return Err(Refusal::Kicked {
+                message: ban.into(),
+                console: vec![ban.into()],
+                log: format!("Player {user} has been kicked due to an active global ban: {ban}"),
+            });
         }
         let mut flags = u8::from(local.is_some_and(|m| m.muted(user, false)));
         if global == Some("M1") && (verified || self.config.global_mutes_voicechat) {
@@ -383,7 +447,7 @@ impl Auth {
         player: i32,
         endpoint: SocketAddr,
         addr: &str,
-    ) -> Check<Accepted> {
+    ) -> Result<Accepted, Refusal> {
         let Response {
             flags,
             signed,
@@ -392,18 +456,20 @@ impl Auth {
             ecdh,
             sig,
         } = response;
-        let signed = signed.ok_or("authentication token not provided")?;
+        let signed = signed.ok_or_else(|| rejected("authentication token not provided.", None))?;
         let central = self.central.get().ok_or("central key unavailable")?;
         let t = signed.verify(&central, "Authentication", self.test_central)?;
+        let reject = |reason: String| Err(rejected(reason, Some(&t.user_id)));
         if t.challenge.as_ref() != Some(&challenge.nonce) {
-            return Err("invalid authentication challenge");
-        }
-        if t.player_id != Some(player) {
-            return Err("player ID mismatch");
+            return reject("invalid authentication challenge.".into());
         }
         let hash = STANDARD.encode(format!("{:X}", Sha256::digest(pem.as_bytes())));
         if t.public_key.as_ref() != Some(&hash) {
-            return Err("public key hash mismatch");
+            return reject("public key hash mismatch.".into());
+        }
+        if t.player_id != Some(player) {
+            let id = t.player_id.unwrap_or_default();
+            return reject(format!("PlayerID Mismatch.\nYour ID: {player}\nAuth ID: {id}"));
         }
         if let Some(v) = &t.game_version {
             let parts = v
@@ -412,7 +478,9 @@ impl Auth {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| "invalid version")?;
             if !(2..=4).contains(&parts.len()) || parts.as_slice() < &[15, 0, 0][..] {
-                return Err("version mismatch");
+                return reject(format!(
+                    "Version mismatch\nAuthentication token is only valid until version: {v}\nGame server version: 15.0.0"
+                ));
             }
         }
         let user = t.user_id.split('$').next().unwrap_or_default();
@@ -422,16 +490,25 @@ impl Auth {
             .get(&endpoint)
             .is_some_and(|item| item.user_id == user);
         if user.is_empty() || (!matched && !self.preauth.user_id_fast_reload.contains_key(user)) {
-            return Err("preauthentication user ID mismatch");
+            let reason = "UserID mismatch between authentication and preauthentication token.";
+            let preauth = self.preauth.user_ids.get(&endpoint).map_or("(null)".into(), |item| item.user_id.clone());
+            return Err(Refusal::Rejected {
+                reason: format!("{reason} Check the game console for more details."),
+                user: Some(user.into()),
+                console: vec![reason.into(), format!("Preauth: {preauth}"), format!("Auth: {user}")],
+            });
         }
+        self.preauth.user_ids.remove(&endpoint);
+        self.preauth.user_id_fast_reload.remove(user);
         let key = ecdsa::PublicKey::from_pem(&pem).map_err(|_| "invalid signing key")?;
         if !ecdsa::verify_bytes(&ecdh, &sig, &key) {
-            return Err("invalid ECDH exchange public key signature");
+            return reject("invalid ECDH exchange public key signature.".into());
         }
         let mutes = self.check_bans(user, t.bypass_bans, t.global_ban.as_deref())?;
         check_ip(&t, addr, &self.config)?;
         let key = challenge.derive(&ecdh)?;
-        let nick = clean_nick(&nickname(&t)?, false)?;
+        let nick = clean_nick(Some(&nickname(&t)?), false);
+        let shown = nick.as_deref().unwrap_or_else(|bad| bad.nick());
         let hashed = hash_id(&t.user_id);
         let synced =
             if t.user_id.ends_with("@steam") && flags & 4 == 0 && !t.do_not_track && !t.sync_hashed
@@ -443,10 +520,11 @@ impl Auth {
         let badge = match badge {
             None => Ok(None),
             Some(b) => match b.verify(&central, "Badge request", self.test_central) {
-                Ok(bt) if bt.serial != t.serial => return Err("badge serial mismatch"),
-                Ok(bt) if bt.user_id != hashed || nickname(&bt).as_ref() != Ok(&nick) => {
-                    Err("badge identity mismatch")
+                Ok(bt) if bt.serial != t.serial => {
+                    return Err(rejected("token serial number mismatch.", None));
                 }
+                Ok(bt) if bt.user_id != hashed => Err("badge token UserID mismatch.".into()),
+                Ok(bt) if nickname(&bt)? != shown => Err("badge token nickname mismatch.".into()),
                 Ok(bt) => {
                     let display = [&bt.badge_text, &bt.badge_color]
                         .into_iter()
@@ -467,11 +545,10 @@ impl Auth {
                         claims: bt.claims,
                     }))
                 }
-                Err(e) => Err(e),
+                Err(Refusal::Rejected { reason, .. }) => Err(reason),
+                Err(e) => return Err(e),
             },
         };
-        self.preauth.user_ids.remove(&endpoint);
-        self.preauth.user_id_fast_reload.remove(user);
         Ok(Accepted {
             do_not_track: t.do_not_track,
             bypass_bans: t.bypass_bans,
@@ -511,15 +588,17 @@ mod tests {
     #[test]
     fn nickname_categories_and_utf16_limit() {
         for n in [" \u{301}", "\u{200b}\u{feff}", "²", "\n\r\t"] {
-            assert!(clean_nick(n, false).is_err());
+            assert_eq!(clean_nick(Some(n), false), Err(BadNick::Empty));
         }
-        assert_eq!(clean_nick("A\u{301}٢!?+🦀", false).unwrap(), "A٢!?+🦀");
+        assert_eq!(clean_nick(None, true), Err(BadNick::Null));
+        assert_eq!(clean_nick(Some(&"a".repeat(1025)), false), Err(BadNick::TooLong));
+        assert_eq!(clean_nick(Some("A\u{301}٢!?+🦀"), false).unwrap(), "A٢!?+🦀");
         assert_eq!(
-            clean_nick(&"🦀".repeat(25), false).unwrap(),
+            clean_nick(Some(&"🦀".repeat(25)), false).unwrap(),
             "🦀".repeat(24)
         );
         assert_eq!(
-            clean_nick(&format!("{}🦀", "a".repeat(47)), false),
+            clean_nick(Some(&format!("{}🦀", "a".repeat(47))), false),
             Ok("a".repeat(47))
         );
         assert_eq!(
@@ -529,11 +608,11 @@ mod tests {
         assert_eq!(clean_utf16(&[0xdc00, 65, 0xd800], false).unwrap(), "A");
         let n = format!(r"\u003c{}\u003e", "A".repeat(42));
         assert_eq!(
-            clean_nick(&n, false).unwrap(),
+            clean_nick(Some(&n), false).unwrap(),
             format!("＜{}", "A".repeat(42))
         );
         assert_eq!(
-            clean_nick(&n, true).unwrap(),
+            clean_nick(Some(&n), true).unwrap(),
             format!("＜{}＞", "A".repeat(42))
         );
     }
@@ -672,22 +751,30 @@ mod tests {
         let w = response(&t);
         assert_eq!(
             check(&w, &challenge, 2, "192.0.2.5").err(),
-            Some("preauthentication user ID mismatch")
+            Some(Refusal::Rejected {
+                reason: "UserID mismatch between authentication and preauthentication token. Check the game console for more details.".into(),
+                user: Some("abc@steam".into()),
+                console: vec![
+                    "UserID mismatch between authentication and preauthentication token.".into(),
+                    "Preauth: (null)".into(),
+                    "Auth: abc@steam".into()
+                ]
+            })
         );
-        auth.preauth.user_ids.insert(
-            addr,
-            PreauthItem {
-                user_id: "abc@steam".into(),
-                added: std::time::Instant::now(),
-            },
-        );
+        let preauthenticate = || {
+            let item = PreauthItem { user_id: "abc@steam".into(), added: std::time::Instant::now() };
+            auth.preauth.user_ids.insert(addr, item);
+        };
+        preauthenticate();
         assert!(check(&w, &remote, 2, "192.0.2.5").is_err());
         assert!(check(&w, &challenge, 3, "192.0.2.5").is_err());
-        assert!(check(&w, &challenge, 2, "192.0.2.6").is_err());
+        assert!(matches!(check(&w, &challenge, 2, "192.0.2.6"), Err(Refusal::Kicked { .. })));
+        // The preauthentication counts once.
+        preauthenticate();
         t["ExpirationTime"] = json!("2000-01-01T00:00:00Z");
         assert_eq!(
             check(&response(&t), &challenge, 2, "192.0.2.5").err(),
-            Some("expired token")
+            Some(rejected("expired token used for Authentication", Some("abc@steam")))
         );
         let mut damaged = w.as_slice().to_vec();
         *damaged.last_mut().unwrap() ^= 1;
@@ -700,9 +787,10 @@ mod tests {
                 "192.0.2.5"
             )
             .is_err());
+        preauthenticate();
         let accepted = check(&w, &challenge, 2, "192.0.2.5").unwrap();
         assert_eq!(accepted.synced, hash_id("abc@steam"));
-        assert_eq!(accepted.nick, "Jo");
+        assert_eq!(accepted.nick.as_deref(), Ok("Jo"));
         assert_eq!(accepted.mute_notices, Mutes(4));
         assert_eq!(accepted.mutes, Mutes(0));
         assert!(matches!(

@@ -67,7 +67,7 @@ impl World {
         tokens: &[&str],
     ) -> Option<Reply> {
         let (&command, args) = tokens.split_first()?;
-        let permissions = n.map_or(u64::MAX, |id| self.sessions.get(&id).map_or(0, |s| s.permissions));
+        let permissions = self.sender_permissions(n);
         let lower = command.to_ascii_lowercase();
         let reply = if let Some(op) = Op::parse(command) {
             check_permission(permissions, FACILITY_MANAGEMENT)

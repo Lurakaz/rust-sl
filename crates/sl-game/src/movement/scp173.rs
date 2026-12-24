@@ -402,7 +402,7 @@ impl World {
         st.sound_pos = position;
         let range = SOUND_DISTANCE[usize::from(sound)];
         let s = self.snapshot(srv, id);
-        let positions: std::collections::HashMap<u32, [f32; 3]> = self
+        let positions: crate::HashMap<u32, [f32; 3]> = self
             .hub_ids()
             .into_iter()
             .filter(|h| self.movement.active(*h))
@@ -591,7 +591,7 @@ impl World {
     ) -> Option<Vector<f32>> {
         let now = srv.local_time();
         let st = &self.movement.statues[&id];
-        let max = distance.clamp(0., st.effective_blink_distance());
+        let max = crate::clamp(distance, 0., st.effective_blink_distance());
         if !st.ability_ready(now) {
             return None;
         }

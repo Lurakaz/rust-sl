@@ -4,6 +4,16 @@ use crate::Game;
 use rapier3d::prelude::ColliderBuilder;
 use sl_netlib::{NetConfig, NetManager};
 
+/// The FpcFromClientMessage body of a client standing at `point`.
+pub(crate) fn client_message(point: SpawnPoint, state: u8, jump: bool) -> Vec<u8> {
+    let mut w = NetworkWriter::new();
+    let relative = point.relative.map(|v| (v * 256.) as i16);
+    let sample = Sample { waypoint: point.waypoint, relative, look: [point.horizontal(), 32768] };
+    // The client always writes both fields relative to a default sample.
+    sample.write(&mut w, Sample::default(), state, jump);
+    w.into_vec()
+}
+
 struct Replay {
     world: World,
     server: Server,
@@ -188,9 +198,10 @@ async fn ordinary_traces_keep_swept_pose_without_false_overrides() {
 async fn implausible_reports_send_the_resolved_pose() {
     let mut r = Replay::new().await;
     let dt = 1. / 60.;
-    for path in [
-        "rise", "drop", "speed", "jump", "wall", "descent", "diagonal",
-    ] {
+    // DesiredMove only rejects a gap of a second of movement, or a height the
+    // vertical speed (-10 on the ground) cannot explain once the player also
+    // moves sideways.
+    for path in ["speed", "drop", "rise"] {
         r.spawn(Role::ClassD, 0.);
         for _ in 0..90 {
             assert!(r.tick(dt, [0.; 3], 2, false).is_empty());
@@ -199,15 +210,11 @@ async fn implausible_reports_send_the_resolved_pose() {
         for frame in 1..=120 {
             let t = frame as f32 * dt;
             let p = match path {
-                "wall" => [(3. * t).min(1.4), 0., 0.],
-                "descent" => [0., -t * t, 0.],
-                "diagonal" => [0., 1.5 * t, 2. * t],
                 "speed" => [16. * t, 0., 0.],
-                "drop" => [0., -4., 0.],
-                "jump" => [0., 6. * t, 0.],
-                _ => [0., 2. * t, 0.],
+                "drop" => [0.1, -11., 0.],
+                _ => [0.1, 11., 0.],
             };
-            let packets = r.tick(dt, p, 2, path == "jump" && frame == 1);
+            let packets = r.tick(dt, p, 2, false);
             if packets.is_empty() {
                 continue;
             }
@@ -465,4 +472,236 @@ async fn long_frame_caps_motion_but_expires_the_override_cooldown() {
     assert!(r.tick(2.5, [0., 0., 3.], 2, false).is_empty());
     assert!((r.pos()[2] - 1.3).abs() < 0.001);
     assert_eq!(r.tick(0.01, [0., 0., 10.], 2, false).len(), 1);
+}
+
+/// A door that shuts on the server while its client is already through holds
+/// the capsule back for a moment. FpcMotor lets it follow later, without a
+/// correction, as long as the gap stays under a second of movement.
+#[tokio::test]
+async fn a_capsule_held_back_for_a_moment_catches_up() {
+    let mut r = Replay::new().await;
+    let dt = 1. / 60.;
+    r.spawn(Role::ClassD, 0.);
+    for _ in 0..90 {
+        assert!(r.tick(dt, [0.; 3], 2, false).is_empty());
+    }
+    // The wall of Replay stands 1 m ahead and stays shut for 0.8 s.
+    let at = |t: f32| [(3.9 * t).min(3.5), 0., 0.];
+    for tick in 1..=65 {
+        let sent = at(tick as f32 * dt);
+        assert!(r.tick(dt, sent, 2, false).is_empty(), "tick {tick}: {:?}", r.pos());
+    }
+    assert!(r.pos()[0] < 0.6);
+    let scene = &mut r.world.layout.scene;
+    let [x, y, z] = r.start;
+    *scene = Default::default();
+    scene.colliders.insert(ColliderBuilder::cuboid(50., 0.5, 50.).translation([x, y - 1.46, z].into()).user_data(2));
+    scene.queries.update(&scene.colliders);
+    for _ in 0..90 {
+        assert!(r.tick(dt, [3.5, 0., 0.], 2, false).is_empty());
+    }
+    assert!((r.pos()[0] - 3.5).abs() < 0.05, "{:?}", r.pos());
+}
+
+/// A second FpcMotor that plays the client: keys drive it, not reports, and
+/// each frame sends the pose it resolved for itself.
+struct Client {
+    id: u32,
+    motor: Motor,
+    pos: [f32; 3],
+    stamina: f32,
+    /// Reports on Mirror's reliable channel: ordered, with their arrival time.
+    wire: std::collections::VecDeque<(f32, Vec<u8>)>,
+    now: f32,
+    frame: usize,
+}
+
+impl Client {
+    /// Spawns `id` at a pose both ends agree on.
+    fn spawn(l: &mut crate::test_support::Lobby, id: u32, role: Role, at: [f32; 3]) -> Self {
+        l.set_role(id, role);
+        l.world.override_position(&mut l.server, id, at);
+        let pos = l.server.identity(id).unwrap().position;
+        let point = l.world.layout.relative(pos, 0.).unwrap();
+        l.drain();
+        Self {
+            id,
+            motor: Motor::new(crate::layout::settings(role).unwrap(), role, point),
+            pos,
+            stamina: 1.,
+            wire: Default::default(),
+            now: 0.,
+            frame: 0,
+        }
+    }
+    /// One client Update with the keys held towards `dir`.
+    fn update(&mut self, l: &crate::test_support::Lobby, dir: [f32; 2], state: u8, jump: bool, dt: f32) {
+        let layout = &l.world.layout;
+        self.now += dt;
+        self.frame += 1;
+        let m = &mut self.motor;
+        // Effects are synchronized; the movement modules of SCPs replace the
+        // walking and sprinting speeds on both ends.
+        let server = &l.world.movement.motors[&self.id];
+        (m.modifiers, m.speeds) = (server.modifiers, server.speeds);
+        // FirstPersonMovementModule.ValidateMovementState.
+        m.state = if m.speeds[usize::from(state)] != 0. { state } else { 2 };
+        m.jump = jump && m.grounded;
+        let jumped = m.jump;
+        m.update_stamina(&l.world.auth.config, dt, &mut self.stamina);
+        let far = [self.pos[0] + 0.4 * dir[0], self.pos[1], self.pos[2] + 0.4 * dir[1]];
+        m.reported = layout.relative(far, 0.).unwrap();
+        m.advance(layout, &mut self.pos, dt, self.id);
+        let body = client_message(layout.relative(self.pos, 0.).unwrap(), m.state, jumped);
+        // 40 ms with jitter, and a 100 ms head-of-line stall now and then.
+        let latency = [0.040, 0.046, 0.038, 0.061, 0.043][self.frame % 5] + if self.frame.is_multiple_of(97) { 0.1 } else { 0. };
+        let last = self.wire.back().map_or(0., |p| p.0);
+        self.wire.push_back((last.max(self.now + latency), body));
+    }
+    /// Delivers what has arrived by `now` and runs the server's Update.
+    fn server_update(&mut self, l: &mut crate::test_support::Lobby, now: f32, dt: f32) -> usize {
+        while self.wire.front().is_some_and(|p| p.0 <= now) {
+            let (_, body) = self.wire.pop_front().unwrap();
+            l.receive(self.id, "PlayerRoles.FirstPersonControl.NetworkMessages.FpcFromClientMessage", &body);
+        }
+        l.world.update_movement(&mut l.server, dt);
+        let corrections = l.outgoing(self.id, OVERRIDE).len();
+        l.drain();
+        corrections
+    }
+}
+
+fn next(seed: &mut u32) -> u32 {
+    *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    *seed >> 8
+}
+
+/// Walks, sprints, sneaks and jumps through doors of the facility, over its
+/// stairs, ramps, props and ledges, bumping into whatever is in the way.
+async fn walk_the_facility(doors: impl Iterator<Item = usize>, seed: u32, allowed: usize) {
+    const DT: f32 = 1. / 60.;
+    let mut l = crate::test_support::Lobby::new(1, sl_config::GameConfig { spawn_protect_enabled: false, ..Default::default() }).await;
+    l.world.generate_layout(&mut l.server, 1);
+    let id = l.players[0];
+    let (mut failures, mut jumps, mut crossed, mut climbed, mut walked) = (Vec::new(), 0, 0, 0f32, 0f32);
+    let roles = [Role::ClassD, Role::Scp049, Role::Scientist, Role::Scp939, Role::Scp0492];
+    let count = l.world.doors.len();
+    for start in doors.take_while(|&d| d < count) {
+        let mut seed = seed + start as u32;
+        let role = roles[start % roles.len()];
+        let at = l.world.door_position(start);
+        let Some(room) = l.world.layout.room_at([at[0], at[1] + 1., at[2]]) else { continue };
+        l.world.door_set_target(start, true);
+        for _ in 0..120 {
+            l.world.update_doors(DT);
+        }
+        let doors = l.world.doors_in_room(room);
+        let mut c = Client::spawn(&mut l, id, role, [at[0], at[1] + 1.1, at[2]]);
+        let mut goal = l.world.layout.room_info(room).1;
+        let (mut detour, mut turn, mut now) = (0, [0f32; 2], 0.);
+        for tick in 0..360 {
+            now += DT;
+            let before = c.pos;
+            let flat = [goal[0] - before[0], goal[2] - before[2]];
+            let distance = flat[0].hypot(flat[1]);
+            if distance < 0.7 || tick % 150 == 149 {
+                crossed += u32::from(distance < 0.7 && tick > 60);
+                goal = l.world.door_position(doors[next(&mut seed) as usize % doors.len()]);
+            }
+            // Doors open ahead of the player and close behind.
+            for &d in &doors {
+                let p = l.world.door_position(d);
+                let away = (p[0] - before[0]).hypot(p[2] - before[2]);
+                if away < 3. || away > 5. {
+                    l.world.door_set_target(d, away < 3.);
+                }
+            }
+            l.world.update_doors(DT);
+            let dir = if detour > 0 {
+                detour -= 1;
+                turn
+            } else {
+                [flat[0] / distance.max(0.01), flat[1] / distance.max(0.01)]
+            };
+            let state = match (tick / 45 + start) % 5 {
+                0 => 2,
+                4 => 1,
+                _ => 3,
+            };
+            let jump = next(&mut seed).is_multiple_of(50);
+            // The client's frame rate has nothing to do with the server's.
+            let frames = [1, 2, 1, 3, 2][(start + tick / 60) % 5];
+            for f in 0..frames {
+                jumps += u32::from(f == 0 && jump && c.motor.grounded);
+                c.update(&l, dir, state, f == 0 && jump, DT / frames as f32);
+            }
+            let moved = (c.pos[0] - before[0]).hypot(c.pos[2] - before[2]);
+            walked += moved;
+            climbed += (c.pos[1] - before[1]).max(0.) * f32::from(u8::from(c.motor.grounded));
+            if detour == 0 && moved < 0.3 * c.motor.speed() * DT {
+                let angle = next(&mut seed) as f32 / 100.;
+                (detour, turn) = (30, [angle.sin(), angle.cos()]);
+            }
+            if c.server_update(&mut l, now, DT) > 0 {
+                let server = l.server.identity(id).unwrap().position;
+                let key = l.world.layout.room_key(room);
+                failures.push(format!("{role:?} {key:?} door {start} tick {tick}: client {:?} server {server:?}", c.pos));
+                break;
+            }
+            if l.world.current_role(id).unwrap().role != role || c.pos[1] < at[1] - 40. {
+                break;
+            }
+        }
+    }
+    eprintln!("{jumps} jumps, {crossed} doors reached, climbed {climbed} m, walked {walked} m");
+    assert!(jumps > 100 && crossed > 50 && climbed > 5. && walked > 1000.);
+    assert!(failures.len() <= allowed, "{} corrected:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[tokio::test]
+async fn walking_through_doors_and_stairs_is_never_corrected() {
+    walk_the_facility((0..).step_by(6), 7, 0).await;
+}
+
+/// The capsule follows its client in a straight line, so in several kilometres
+/// of bumping about it can catch on a railing or a corner the client just
+/// cleared with a jump. The original corrects that gap as well.
+#[tokio::test]
+#[ignore = "takes minutes without optimizations"]
+async fn walking_through_every_door_is_hardly_ever_corrected() {
+    walk_the_facility(0.., 7, 1).await;
+}
+
+/// Paces and jumps inside every lift, both ways, doors included.
+#[tokio::test]
+async fn riding_every_lift_is_never_corrected() {
+    const DT: f32 = 1. / 60.;
+    let mut l = crate::test_support::Lobby::new(1, sl_config::GameConfig { spawn_protect_enabled: false, ..Default::default() }).await;
+    l.world.generate_layout(&mut l.server, 1);
+    let id = l.players[0];
+    let (mut failures, mut travelled) = (Vec::new(), 0);
+    let lifts = (1..32).filter(|&w| l.world.layout.elevator(w).is_some()).collect::<Vec<u8>>();
+    assert_eq!(lifts.len(), 20);
+    for lift in lifts {
+        let point = SpawnPoint { waypoint: lift, relative: [0.23, 1., -0.25], yaw: 0. };
+        let at = l.world.layout.absolute(lift, point.relative).unwrap();
+        let mut c = Client::spawn(&mut l, id, Role::ClassD, at);
+        l.world.send_elevator(lift);
+        for tick in 0..900 {
+            // The server moved the chamber last Update; its passengers follow.
+            l.world.layout.elevator(lift).unwrap().carry(&mut c.pos);
+            let angle = (tick / 20) as f32 * 1.7;
+            let dir = if tick % 200 < 60 { [0.; 2] } else { [angle.sin(), angle.cos()] };
+            c.update(&l, dir, 2, tick % 70 == 0, DT);
+            if c.server_update(&mut l, tick as f32 * DT, DT) > 0 {
+                let server = l.server.identity(id).unwrap().position;
+                failures.push(format!("lift {lift} tick {tick}: client {:?} server {server:?}", c.pos));
+                break;
+            }
+        }
+        let end = l.world.layout.absolute(lift, point.relative).unwrap();
+        travelled += u32::from((end[1] - at[1]).abs() > 2.);
+    }
+    assert!(travelled >= 16, "{travelled} lifts changed floor");
+    assert!(failures.is_empty(), "{} corrected:\n{}", failures.len(), failures.join("\n"));
 }

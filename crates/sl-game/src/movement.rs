@@ -1,4 +1,5 @@
 //! FpcFromClientMessage, server motor and per-observer FpcPositionMessage deltas.
+use crate::{HashMap, HashSet};
 use crate::{
     roles::{PlayerRoleManager, RoleTypeId as Role, SpawnPoint, MANAGER},
     stats::StatId,
@@ -7,7 +8,6 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkReader, NetworkWriter, Result, WireWrite};
-use std::collections::{HashMap, HashSet};
 
 const LOOK: u8 = 32;
 const POSITION: u8 = 64;
@@ -81,7 +81,7 @@ pub(crate) use scp3114::colored_name;
 mod providers;
 mod subcontrollers;
 #[cfg(test)]
-mod replay;
+pub(crate) mod replay;
 pub use providers::MovementEffect;
 pub(crate) use scp173::SOUND_HIT as SCP173_SOUND_HIT;
 pub(crate) use scp939::{write_hub, Cloud};
@@ -203,6 +203,28 @@ impl Sample {
         }
     }
 }
+/// What visibility depends on in the receiver, whoever it looks at.
+struct Viewer {
+    role: Role,
+    gameplay: bool,
+    origin: [f32; 3],
+    surface: bool,
+    stamina: f32,
+}
+/// What the position stream needs of a player, whoever receives it.
+struct Subject {
+    id: u32,
+    player_id: i32,
+    role: PlayerRoleManager,
+    position: [f32; 3],
+    /// Speaks on the radio.
+    radio: bool,
+    global_voice: bool,
+    /// Speaks on any channel.
+    sending: bool,
+    sample: Sample,
+}
+
 #[derive(Default)]
 struct Observer {
     sent: HashMap<u32, Sample>,
@@ -242,6 +264,7 @@ pub(crate) struct Distributor {
     observers: HashMap<u32, Observer>,
     elapsed: f32,
     ids: Vec<u32>,
+    subjects: Vec<Subject>,
     pub(crate) watchers: Vec<sl_core::ConnId>,
     pub(crate) stat: NetworkWriter,
     pub(crate) stamina: sl_mirror::batching::MessageGroup,
@@ -459,7 +482,7 @@ impl World {
         let mut motor = Motor::new(settings, role.role, role.point);
         let scale = self.movement.controllers.get(&id).and_then(|values| {
             if let Some(gravity) = values.gravity {
-                motor.gravity = gravity;
+                motor.gravity = controllers::physical_gravity(gravity);
             }
             values.scale
         });
@@ -506,7 +529,6 @@ impl World {
         if let Some((waypoint, relative)) = input.position {
             if self.layout.absolute(waypoint, relative).is_some() {
                 motor.has_report = true;
-                motor.fresh = true;
                 motor.reported.waypoint = waypoint;
                 motor.reported.relative = relative;
             } else {
@@ -593,6 +615,10 @@ impl World {
             motor.update_stamina(&self.auth.config, frame_time, &mut stamina);
             let before = identity.position;
             let correction = motor.advance(&self.layout, &mut identity.position, dt, id);
+            // Unity ignores a position that isn't finite, which extreme gravity or scale lead to.
+            if identity.position.iter().any(|v| !v.is_finite()) {
+                identity.position = before;
+            }
             motor.velocity = if frame_time > 0. && !motor.noclip {
                 std::array::from_fn(|i| (identity.position[i] - before[i]) / frame_time)
             } else {
@@ -674,15 +700,19 @@ impl World {
             return;
         }
         self.movement.elapsed -= interval;
+        let mut subjects = std::mem::take(&mut self.movement.subjects);
+        subjects.clear();
+        subjects.extend(ids.iter().filter_map(|&id| self.subject(srv, id)));
         for &id in &ids {
             let Some(receiver) = self.sessions.get(&id).filter(|s| s.user.is_some() && !s.dummy) else {
                 continue;
             };
             let conn = receiver.conn;
-            let bytes = self.position_message(srv, id, &ids);
+            let bytes = self.positions(srv, id, &subjects, ids.len());
             srv.send_bytes(conn, bytes.as_slice(), RELIABLE);
             self.movement.packet = bytes;
         }
+        self.movement.subjects = subjects;
         self.movement.ids = ids;
     }
 
@@ -702,88 +732,96 @@ impl World {
             != Some(role)
     }
     /// ValidateVisibility without changing the receiver's cached disclosure.
-    pub(crate) fn validate_visibility(
-        &mut self,
-        srv: &Server,
-        receiver: u32,
-        id: u32,
-        surface: Option<bool>,
-    ) -> (bool, bool) {
-        let role = *self.current_role(id).unwrap();
-        let gameplay = self.sessions[&receiver].permissions & 0x800 != 0;
-        if let Some(motor) = self.movement.motors.get(&id).filter(|_| receiver != id) {
-            let viewer = self.current_role(receiver).unwrap().role;
-            let origin = self
-                .camera_position(receiver)
-                .unwrap_or(srv.identity(receiver).unwrap().position);
-            let surface = surface.unwrap_or_else(|| self.layout.surface(origin));
-            let pos = srv.identity(id).unwrap().position;
-            let distance = pos
-                .into_iter()
-                .zip(origin)
-                .map(|(x, y)| (x - y).powi(2))
-                .sum::<f32>();
-            let query = visibility::Query {
-                viewer,
-                target: role.role,
-                distance,
-                surface,
-                gameplay,
-                height: (pos[1] - origin[1]).powi(2),
-                now: self.uptime,
-                last_human: self.movement.last_human,
-            };
-            let viewer_motor = self.movement.motors.get(&receiver);
-            let viewer_stamina = self.stats(receiver).map_or(1., |s| s.cur(StatId::Stamina));
-
-            let sinkhole_visible = role.role == Role::Scp106 && motor.modifiers.sinkhole_hidden
-                && self.visible_from_sinkhole(receiver, motor, pos);
-            let voice = self.sessions.get(&id).map(|s| &s.voice);
-            let radio = voice.is_some_and(|v| v.speaking(srv.local_time(), 2))
-                && self.radio_link(srv, id, receiver);
-            let global = voice.is_some_and(|v| v.broadcasting(srv.local_time()));
-            let landline = self.landlines.connected(receiver, id);
-            // Scp939VisibilityController.BaseRangeForPlayer.
-            let sound_range = if viewer == Role::Scp939 {
-                let speaking = role.role.is_human() && voice.is_some_and(|v| v.sending(srv.local_time()));
-                self.sound_emission_range(id).max(if speaking { crate::voice::PROXIMITY_RANGE } else { 0. })
-            } else {
-                0.
-            };
-            let outlined = self.sees_outline(receiver, id);
-            let observer = self.movement.observers.entry(receiver).or_default();
-            let mut links = observer.links.get(&id).copied().unwrap_or_default();
-            links.radio |= radio;
-            links.global_voice |= global;
-            links.landline |= landline;
-            links.detonated |= self.warhead.detonated;
-            links.outline |= outlined;
-            links.rage_target |= viewer_motor.is_some_and(|m| m.rage.has_target(id));
-            links.sinkhole_visible |= sinkhole_visible;
-            if viewer == Role::Scp939 {
-                links.sound_range = sound_range;
-            }
-            let validated =
-                query.visible(viewer_motor, viewer_stamina, motor, links, id, &mut observer.seen);
-            return (validated, query.hide_role(validated, links));
+    pub(crate) fn validate_visibility(&mut self, srv: &Server, receiver: u32, id: u32) -> (bool, bool) {
+        match self.subject(srv, id).filter(|_| receiver != id) {
+            Some(subject) => self.validate(srv, receiver, &self.viewer(srv, receiver), &subject),
+            None => (true, false),
         }
-        (true, false)
     }
-    fn resolve_pair(
-        &mut self,
-        srv: &Server,
-        receiver: u32,
-        id: u32,
-        surface: Option<bool>,
-    ) -> (bool, Role, bool) {
-        let (validated, hidden) = self.validate_visibility(srv, receiver, id, surface);
-        let role = *self.current_role(id).unwrap();
-        let gameplay = self.sessions[&receiver].permissions & 0x800 != 0;
-        let mut resolved = role.visible_role(id == receiver, gameplay);
-        let mut visible = true;
-        if surface.is_some() && receiver != id && self.movement.active(id) {
-            visible = self.movement.visibility_event.map_or(validated, |f| f(receiver, id, validated));
+    fn viewer(&self, srv: &Server, id: u32) -> Viewer {
+        let position = srv.identity(id).unwrap().position;
+        Viewer {
+            role: self.current_role(id).unwrap().role,
+            gameplay: self.gameplay_data(id),
+            origin: self.camera_position(id).unwrap_or(position),
+            surface: self.layout.surface(position),
+            stamina: self.stats(id).map_or(1., |s| s.cur(StatId::Stamina)),
         }
+    }
+    fn gameplay_data(&self, id: u32) -> bool {
+        self.sessions[&id].permissions & 0x800 != 0
+    }
+    /// None unless the player has a first person role.
+    fn subject(&self, srv: &Server, id: u32) -> Option<Subject> {
+        let motor = self.movement.motors.get(&id)?;
+        let role = *self.current_role(id).unwrap();
+        let now = srv.local_time();
+        let voice = self.sessions.get(&id).map(|s| &s.voice);
+        Some(Subject {
+            id,
+            player_id: self.get::<ReferenceHub>(id, 16).unwrap().id.0,
+            role,
+            position: srv.identity(id).unwrap().position,
+            radio: voice.is_some_and(|v| v.speaking(now, 2)),
+            global_voice: voice.is_some_and(|v| v.broadcasting(now)),
+            sending: voice.is_some_and(|v| v.sending(now)),
+            sample: Sample {
+                waypoint: role.point.waypoint,
+                relative: role.point.relative.map(|x| (x * 256.) as i16),
+                look: [role.point.horizontal(), motor.look[1]],
+            },
+        })
+    }
+    fn validate(&mut self, srv: &Server, receiver: u32, viewer: &Viewer, subject: &Subject) -> (bool, bool) {
+        let &Subject { id, role: PlayerRoleManager { role, .. }, position: pos, .. } = subject;
+        let origin = viewer.origin;
+        let distance = pos
+            .into_iter()
+            .zip(origin)
+            .map(|(x, y)| (x - y).powi(2))
+            .sum::<f32>();
+        let query = visibility::Query {
+            viewer: viewer.role,
+            target: role,
+            distance,
+            surface: viewer.surface,
+            gameplay: viewer.gameplay,
+            height: (pos[1] - origin[1]).powi(2),
+            now: self.uptime,
+            last_human: self.movement.last_human,
+        };
+        let motor = &self.movement.motors[&id];
+        let viewer_motor = self.movement.motors.get(&receiver);
+        let sinkhole_visible = role == Role::Scp106 && motor.modifiers.sinkhole_hidden
+            && self.visible_from_sinkhole(receiver, motor, pos);
+        let radio = subject.radio && self.radio_link(srv, id, receiver);
+        let landline = self.landlines.connected(receiver, id);
+        // Scp939VisibilityController.BaseRangeForPlayer.
+        let sound_range = if viewer.role == Role::Scp939 {
+            let speaking = role.is_human() && subject.sending;
+            self.sound_emission_range(id).max(if speaking { crate::voice::PROXIMITY_RANGE } else { 0. })
+        } else {
+            0.
+        };
+        let outlined = self.sees_outline(receiver, id);
+        let observer = self.movement.observers.entry(receiver).or_default();
+        let mut links = observer.links.get(&id).copied().unwrap_or_default();
+        links.radio |= radio;
+        links.global_voice |= subject.global_voice;
+        links.landline |= landline;
+        links.detonated |= self.warhead.detonated;
+        links.outline |= outlined;
+        links.rage_target |= viewer_motor.is_some_and(|m| m.rage.has_target(id));
+        links.sinkhole_visible |= sinkhole_visible;
+        if viewer.role == Role::Scp939 {
+            links.sound_range = sound_range;
+        }
+        let validated = query.visible(viewer_motor, viewer.stamina, motor, links, id, &mut observer.seen);
+        (validated, query.hide_role(validated, links))
+    }
+    /// The role `receiver` gets to know of a player and whether it is news.
+    fn resolve_role(&mut self, receiver: u32, id: u32, role: &PlayerRoleManager, gameplay: bool, hidden: bool) -> (Role, bool) {
+        let mut resolved = role.visible_role(id == receiver, gameplay);
         if hidden {
             resolved = Role::Spectator;
         }
@@ -791,8 +829,7 @@ impl World {
         if let Some(f) = self.movement.role_override {
             resolved = f(id, receiver, resolved, &mut self.movement.spoofed);
         }
-        let changed = self.cache_role(receiver, id, resolved);
-        (visible, resolved, changed)
+        (resolved, self.cache_role(receiver, id, resolved))
     }
     pub(crate) fn initial_role(
         &mut self,
@@ -801,7 +838,9 @@ impl World {
         id: u32,
         role: PlayerRoleManager,
     ) {
-        let (_, resolved, _) = self.resolve_pair(srv, receiver, id, None);
+        let (_, hidden) = self.validate_visibility(srv, receiver, id);
+        let current = *self.current_role(id).unwrap();
+        let (resolved, _) = self.resolve_role(receiver, id, &current, self.gameplay_data(receiver), hidden);
         self.send_resolved(srv, receiver, id, role, resolved);
         if resolved == role.role {
             let conn = self.sessions[&receiver].conn;
@@ -871,47 +910,44 @@ impl World {
             }
         }
     }
+    #[cfg(test)]
     pub(crate) fn position_message(
         &mut self,
         srv: &mut Server,
         receiver: u32,
         ids: &[u32],
     ) -> NetworkWriter {
-        let surface = self
-            .layout
-            .surface(srv.identity(receiver).unwrap().position);
+        let subjects: Vec<_> = ids.iter().filter_map(|&id| self.subject(srv, id)).collect();
+        self.positions(srv, receiver, &subjects, ids.len())
+    }
+    /// FpcServerPositionDistributor.WriteAll among `hubs` players.
+    fn positions(&mut self, srv: &mut Server, receiver: u32, subjects: &[Subject], hubs: usize) -> NetworkWriter {
+        let viewer = self.viewer(srv, receiver);
         let mut count = 0;
         let mut body = std::mem::take(&mut self.movement.body);
         body.reset();
-        for &id in ids {
+        for subject in subjects {
+            let id = subject.id;
             if id == receiver || Some(id) == self.host {
                 continue;
             }
-            if !self.movement.active(id) {
-                continue;
-            }
-            let (visible, resolved, role_changed) =
-                self.resolve_pair(srv, receiver, id, Some(surface));
-            let motor = &self.movement.motors[&id];
-            let role = *self.current_role(id).unwrap();
-            let player_id = self.get::<ReferenceHub>(id, 16).unwrap().id.0;
+            let (validated, hidden) = self.validate(srv, receiver, &viewer, subject);
+            let visible = self.movement.visibility_event.map_or(validated, |f| f(receiver, id, validated));
+            let role = subject.role;
+            let (resolved, role_changed) = self.resolve_role(receiver, id, &role, viewer.gameplay, hidden);
             let observer = self.movement.observers.get_mut(&receiver).unwrap();
             if visible {
                 count += 1;
-                PlayerId(player_id).write_to(&mut body).unwrap();
-                let sample = Sample {
-                    waypoint: role.point.waypoint,
-                    relative: role.point.relative.map(|x| (x * 256.) as i16),
-                    look: [role.point.horizontal(), motor.look[1]],
-                };
-                let prev = observer.sent.insert(id, sample).unwrap_or_default();
-                sample.write(&mut body, prev, motor.state, motor.grounded && !motor.noclip);
+                PlayerId(subject.player_id).write_to(&mut body).unwrap();
+                let prev = observer.sent.insert(id, subject.sample).unwrap_or_default();
+                let motor = &self.movement.motors[&id];
+                subject.sample.write(&mut body, prev, motor.state, motor.grounded && !motor.noclip);
             } else {
                 observer.sent.remove(&id);
             }
             if role_changed {
                 let wire_role = if resolved == Role::Spectator
-                    && ids.len() >= 6
+                    && hubs >= 6
                     && crate::unity_random::stream().int(0, 500) >= 250
                 {
                     Role::Overwatch

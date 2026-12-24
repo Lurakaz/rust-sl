@@ -1,5 +1,6 @@
 //! UserSettings.ServerSpecific: the settings tab the server defines, and the
 //! example implementations SSSExampleCommand activates.
+use crate::{HashMap, HashSet};
 use crate::{
     damage::{translations, DamageHandler},
     inventory::{effects::index::MOVEMENT_BOOST, ItemType},
@@ -11,7 +12,6 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, stable_hash, NetworkWriter};
-use std::collections::{HashMap, HashSet};
 
 type Reply = Result<String, String>;
 

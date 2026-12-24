@@ -1,5 +1,6 @@
 //! Achievements.Handlers: what the server unlocks for its players. Hawkeye and
 //! T-Minus are unlocked by the client itself.
+use crate::{HashMap, HashSet};
 use crate::{
     damage::{translations, DamageHandler, Kind},
     inventory::{effects::index, ItemType},
@@ -9,7 +10,6 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::{HashMap, HashSet};
 use Name::*;
 
 /// AchievementName.

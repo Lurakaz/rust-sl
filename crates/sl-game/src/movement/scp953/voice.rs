@@ -64,7 +64,7 @@ struct Interaction {
 pub(super) struct Lines {
     preventers: Preventers,
     /// AnnouncementLine._nextIndex by first line.
-    next: std::collections::HashMap<u16, u16>,
+    next: crate::HashMap<u16, u16>,
     /// Scp953GrappleTrigger._nextLine.
     grapple: usize,
 }

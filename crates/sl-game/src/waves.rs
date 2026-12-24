@@ -2,13 +2,14 @@
 mod commands;
 mod objectives;
 
+use crate::HashMap;
 use crate::{
     roles::{Faction, PlayerRoleManager, RoleChangeReason, RoleTypeId as Role, Team},
     World,
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::{collections::HashMap, fmt::Write};
+use std::fmt::Write;
 
 const TIMER: u8 = 1;
 const PAUSE: u8 = 2;
@@ -99,10 +100,10 @@ impl Default for Manager {
             next_threshold: [0; 2],
             available: 2,
             queue: Queue::Idle,
-            spectators: HashMap::new(),
+            spectators: HashMap::default(),
             units: Vec::new(),
             shuffle: crate::layout::Random::new(rand::random::<i32>() & i32::MAX),
-            health_tracker: HashMap::new(),
+            health_tracker: HashMap::default(),
         };
         manager.new_unit(&mut crate::unity_random::stream());
         manager
@@ -146,7 +147,7 @@ impl Manager {
         &self.units
     }
 
-    fn new_unit(&mut self, rng: &mut crate::unity_random::UnityRandom) -> [u8; 2] {
+    fn new_unit(&mut self, rng: &mut crate::unity_random::UnityRandom<impl crate::unity_random::Source>) -> [u8; 2] {
         // The client indexes unit names with one byte. Reuse the last id if
         // administrative respawns reach the limit within one round.
         if self.units.len() >= 256 {

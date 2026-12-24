@@ -23,7 +23,7 @@ const SIGNAL_LOST: u8 = 36;
 pub(crate) struct Computer {
     /// Scp079TierManager.TotalExp.
     xp: u32,
-    marked: std::collections::HashMap<usize, f64>,
+    marked: crate::HashMap<usize, f64>,
     next_tesla: f64,
     locked: Option<(usize, f64)>,
     cooldown: crate::subroutines::AbilityCooldown,

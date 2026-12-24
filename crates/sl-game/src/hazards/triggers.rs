@@ -1,9 +1,11 @@
 //! Trigger colliders that act on whoever enters them: PitKiller with
-//! PitDeath and ElevatorSquish, BarbedWireHazard and MetalGateHazard.
+//! PitDeath and ElevatorSquish, BarbedWireHazard, MetalGateHazard and
+//! DoorCrusherExtension.
+use crate::HashMap;
 use crate::{
     damage::{translations, DamageHandler, KILL},
     inventory::{template, ItemType},
-    layout::geometry::Pose,
+    layout::{doors::Crusher, geometry::{self, Pose}},
     roles::{RoleTypeId as Role, Team},
     stats::admin,
     world::World,
@@ -16,7 +18,6 @@ use rapier3d::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::rpc::function_hash;
-use std::collections::HashMap;
 
 const SQUISH: &str = "System.Void Interactables.Interobjects.ElevatorSquish::PlaySquishSound(UnityEngine.Vector3)";
 const ALARM: &str = "System.Void Hazards.MetalGateHazard::RpcTriggerAlarm()";
@@ -50,8 +51,19 @@ struct Gate {
     /// _pickupsEntered.
     entered: HashMap<u16, f64>,
 }
+/// The DeathCollider of a DoorCrusherExtension.
+struct DoorCrusher {
+    door: usize,
+    volume: Volume,
+    /// ScpCrushDamage and IgnoreScps.
+    scp_damage: f32,
+    ignore_scps: bool,
+    /// Whoever is inside while the collider is enabled.
+    players: Vec<u32>,
+}
 #[derive(Default)]
 pub(crate) struct Triggers {
+    crushers: Vec<DoorCrusher>,
     wires: Vec<Volume>,
     gates: Vec<Gate>,
     /// The pits every player is inside of.
@@ -70,10 +82,20 @@ impl Triggers {
                 volume,
                 players: Vec::new(),
                 pickups: Vec::new(),
-                entered: HashMap::new(),
+                entered: HashMap::default(),
             }),
             None => self.wires.push(volume),
         }
+    }
+    pub(crate) fn add_crusher(&mut self, door: usize, root: &Pose, crusher: Crusher) {
+        let Crusher(_, _, scp_damage, ignore, (center, rotation, half)) = crusher;
+        self.crushers.push(DoorCrusher {
+            door,
+            volume: Volume { pose: root * geometry::pose(center, rotation), half: half.into() },
+            scp_damage,
+            ignore_scps: ignore != 0,
+            players: Vec::new(),
+        });
     }
 }
 
@@ -109,6 +131,45 @@ impl World {
             }
         }
         self.update_metal_gates(srv, ids);
+        self.update_crushers(srv, ids);
+    }
+
+    /// DoorCrusherExtension.Update and OnTriggerEnter. Enabling the collider
+    /// also enters everyone already standing in it.
+    fn update_crushers(&mut self, srv: &mut Server, ids: &[u32]) {
+        for c in 0..self.hazards.triggers.crushers.len() {
+            let door = self.hazards.triggers.crushers[c].door;
+            if !self.doors.crushing(door) {
+                self.hazards.triggers.crushers[c].players.clear();
+                continue;
+            }
+            for &id in ids {
+                let crusher = &self.hazards.triggers.crushers[c];
+                let capsule = self.motor_capsule(id).filter(|_| self.movement.active(id)).zip(srv.identity(id));
+                let inside = capsule
+                    .is_some_and(|((half, radius, ..), i)| crusher.volume.holds(i.position.into(), half, radius));
+                let before = crusher.players.contains(&id);
+                let (scp_damage, ignore_scps) = (crusher.scp_damage, crusher.ignore_scps);
+                let players = &mut self.hazards.triggers.crushers[c].players;
+                if !inside {
+                    players.retain(|&p| p != id);
+                    continue;
+                }
+                if before {
+                    continue;
+                }
+                players.push(id);
+                let Some(role) = self.current_role(id).map(|r| r.role) else {
+                    continue;
+                };
+                let scp = role.team() == Team::Scps;
+                if role == Role::Scp106 || (ignore_scps && scp) {
+                    continue;
+                }
+                let damage = if scp { scp_damage } else { KILL };
+                self.deal_damage(srv, id, DamageHandler::universal(damage, translations::CRUSHED));
+            }
+        }
     }
 
     /// PitKiller.OnTriggerEnter.
@@ -248,6 +309,58 @@ mod tests {
         assert_eq!(l.world.current_role(a).unwrap().role, Role::ClassD);
         step(&mut l, 0.2);
         assert_eq!(l.world.current_role(a).unwrap().role, Role::Spectator);
+    }
+
+    /// Every PitKiller of the map, entered from above the way a client falls
+    /// into the incinerator, an endless pit or the void around a tunnel: it
+    /// keeps reporting its own fall and never lands.
+    #[tokio::test]
+    async fn every_pit_kills_a_falling_client_of_any_role() {
+        const DT: f32 = 1. / 60.;
+        let mut failures = Vec::new();
+        let mut kills = 0;
+        // Roles with stamina, without any, and with their own.
+        for role in [Role::ClassD, Role::Scp049, Role::Scp939] {
+            let (mut l, a) = lobby(role).await;
+            let pits = l.world.layout.scene.pit_centers();
+            for (pit, center) in pits {
+                if l.world.squisher(pit).is_some() {
+                    continue;
+                }
+                if l.world.current_role(a).unwrap().role != role {
+                    l.set_role(a, role);
+                }
+                // PitDeath spares whoever has been alive for less than a second.
+                for _ in 0..4 {
+                    l.world.update_movement(&mut l.server, 0.3);
+                }
+                let top = l.world.layout.scene.colliders[pit].compute_aabb().maxs.y;
+                let mut at = [center[0], top + 1.2, center[2]];
+                l.world.override_position(&mut l.server, a, at);
+                let mut falling = 0.;
+                let mut dead = None;
+                for tick in 0..240 {
+                    falling -= 19.6 * DT;
+                    at[1] += falling * DT;
+                    l.walk(a, at, 2, false);
+                    l.world.update_movement(&mut l.server, DT);
+                    if l.world.current_role(a).unwrap().role == Role::Spectator {
+                        dead = Some(tick);
+                        kills += 1;
+                        break;
+                    }
+                }
+                l.drain();
+                let now = l.server.identity(a).unwrap().position;
+                // Three boxes of the surface lie under a solid floor.
+                if dead.is_none() && now[1] < top {
+                    let room = l.world.layout.room_at(center).map(|r| l.world.layout.room_key(r));
+                    failures.push(format!("{role:?} {room:?} pit {center:?} top {top}: {now:?} {}", l.world.effect(a, PIT_DEATH)));
+                }
+            }
+        }
+        assert!(kills > 150, "{kills}");
+        assert!(failures.is_empty(), "{} alive:\n{}", failures.len(), failures.join("\n"));
     }
 
     #[tokio::test]

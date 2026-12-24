@@ -1,5 +1,6 @@
 //! JailbirdItem and JailbirdDeteriorationTracker: melee, charge, wear states
 //! and the explosion of a broken charge.
+use crate::HashMap;
 use crate::movement::bodies::Cue;
 use super::{firearms::autosync, melee::HitResult, pickups::Extra, ItemType, World};
 use crate::{
@@ -10,7 +11,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::NetworkReader;
-use std::collections::HashMap;
 
 /// JailbirdMessageType.
 pub(crate) mod msg {

@@ -513,7 +513,6 @@ impl World {
         } else {
             p.points[rng.index(p.points.len())]
         });
-        drop(rng);
         if !h.active {
             h.start();
         }

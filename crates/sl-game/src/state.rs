@@ -56,6 +56,7 @@ macro_rules! vars {
 vars!(RoundStart {0=>timer:i16=-2,1=>timestamp:f64=0.});
 vars!(Summary {0=>extra:i32=0,1=>targets:i32=0});
 vars!(Decontamination {0=>text:Text=Text(None),1=>status:u8=0});
+vars!(SqueakSpawner {0=>mouse:u8=0});
 vars!(Warhead {0=>info:WarheadInfo=WarheadInfo::default(),1=>cooldown:f64=0.});
 vars!(Alarm {0=>enabled:bool=false});
 vars!(WarheadPanel {0=>enabled:bool=false});

@@ -19,9 +19,9 @@ The official server is a headless Unity build. rust-sl rebuilds each layer from 
 C# and the game's own assets: transport, serialization, authentication, configuration, map
 generation, physics and game logic.
 
-On the same 2-vCPU machine with 100 players moving and shooting, rust-sl holds **48.6 frames/s**
-where the official server drops to **3.4**. It also uses about a fifth of the memory and starts
-in under a second. [Full benchmark →](#performance)
+On the same 2-vCPU machine with 100 dummies moving and shooting, rust-sl runs at
+**55.8 frames/s** where the official server drops to **3.4**. It also uses about an eighth of
+the memory and starts in under a second. [Full benchmark →](#performance)
 
 > [!IMPORTANT]
 > rust-sl is an independent project and is not affiliated with or endorsed by Northwood Studios.
@@ -81,41 +81,43 @@ updates were rejected or corrected.
 
 ## Status
 
-Every subsystem of the 15.0 server is implemented and reviewed against the decompiled source.
-The per-subsystem details are in [`docs/STATUS.md`](docs/STATUS.md).
+Everything below is implemented and reviewed against the decompiled source. What is missing is
+under [Known limitations](#known-limitations), and the per-subsystem details are in
+[`docs/STATUS.md`](docs/STATUS.md).
 
 | Area | Covers |
 |---|---|
 | Networking | LiteNetLib (6 channels, fragmentation, A2S), Mirror runtime, central auth, preauth |
 | Players | connection, bans, mutes, whitelist, reserved slots, Remote Admin, dummies, admin toys |
-| World | map generation, doors, lifts, SCP-914, lockers, lighting, generators, intercom, phones, CASSIE, tesla gates, pocket dimension, warhead, decontamination |
+| Operation | server console, Query server, server logs, round metrics, UPnP port forwarding |
+| World | map generation, doors that crush, lifts, SCP-914, lockers, lighting, generators, intercom, phones, CASSIE, tesla gates, pocket dimension, warhead, decontamination |
 | Gameplay | all roles and damage handlers, first-person movement, ragdolls, respawn waves |
 | SCPs | 049, 049-2, 079, 096, 106, 173, 939, 953, 1507, 3114 |
 | Items | every firearm, animated hitboxes with lag compensation, PhysX pickups, all usable SCP items, holiday content |
 
 ## Performance
 
-rust-sl v1.0.0 against the official dedicated server (`15.0.0-public-beta-2`) on the same VPS,
+rust-sl v1.2.0 against the official dedicated server (`15.0.0-public-beta-2`) on the same VPS,
 with the same configuration, the same map seed and the same scripted load. Every dummy walks,
 shoots, uses items and uses SCP abilities at once. Each value is the mean of two runs.
 
 | Players | Server | Frames/s (target 60) | p95 frame time | CPU mean / p95 | Memory (RSS) |
 |--:|---|--:|--:|--:|--:|
 | 0 | official | 59.8 | 18 ms | 81% / 88% | 1,514 MB |
-|   | **rust-sl** | **60.0** | 18 ms | **9% / 11%** | **211 MB** |
+|   | **rust-sl** | **60.0** | 18 ms | **7% / 10%** | **217 MB** |
 | 10 | official | 47.2 | 31 ms | 127% / 130% | 1,564 MB |
-|   | **rust-sl** | **59.9** | 19 ms | 26% / 30% | 249 MB |
+|   | **rust-sl** | **59.9** | 19 ms | 18% / 23% | 227 MB |
 | 25 | official | 22.6 | 68 ms | 123% / 127% | 1,595 MB |
-|   | **rust-sl** | **59.7** | 21 ms | 54% / 72% | 263 MB |
+|   | **rust-sl** | **60.0** | 20 ms | 32% / 39% | 229 MB |
 | 50 | official | 9.5 | 158 ms | 118% / 122% | 1,683 MB |
-|   | **rust-sl** | **57.0** | 24 ms | 73% / 88% | 298 MB |
+|   | **rust-sl** | **59.8** | 22 ms | 53% / 63% | 231 MB |
 | 100 | official | 3.4 | 435 ms | 115% / 118% | 1,849 MB |
-|   | **rust-sl** | **48.6** | 32 ms | 90% / 97% | 347 MB |
+|   | **rust-sl** | **55.8** | 27 ms | 74% / 89% | 235 MB |
 
 |   | official | rust-sl |
 |---|--:|--:|
-| Startup to "Waiting for players" (median of 10) | 21.4 s | 0.67 s |
-| Size on disk | 675 MB (install) | 53 MB (executable) |
+| Startup to "Waiting for players" (median of 10) | 21.4 s | 0.75 s |
+| Size on disk | 675 MB (install) | 58 MB (executable) |
 
 100% CPU is one full core, and the VPS has two. From 10 players up the official server is
 saturated and its CPU stops climbing, so compare frame rates there.
@@ -141,13 +143,13 @@ reported 50 in every run, even at 3 frames/s, so it was not used.
   clients, which grows with the number of observers, is not measured on either server.
 - `dummy action` commands have a cost of their own that real clients don't generate.
 - Dummies can't throw grenades on either server, so the load has no explosions.
-- This is two runs on one VPS with one seed. rust-sl's mean CPU varied by up to 13 points
-  between runs, and it does not hold 60 frames/s at 100 players.
+- This is two runs on one VPS with one seed, and the official server was measured the day
+  before rust-sl v1.2.0. rust-sl does not hold 60 frames/s at 100 players.
 
 To reproduce on a clean Ubuntu machine, as root:
 
 ```sh
-tools/bench/setup.sh sl-server-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+tools/bench/setup.sh sl-server-v1.2.0-x86_64-unknown-linux-gnu.tar.gz
 tools/bench/run_all.sh results
 python3 tools/bench/report.py results
 ```
@@ -215,7 +217,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Tests cover the wire format, the handshake, authentication, map generation (including spawn
-sequence digests for fixed seeds), roles, movement, items and SCP abilities.
+sequence digests for fixed seeds), roles, movement, items, SCP abilities, and clients that send
+garbage.
 
 ### Regenerating the data
 
@@ -234,11 +237,11 @@ The file formats are described in [`data/README.md`](data/README.md).
 
 ## Known limitations
 
-- **Plugin support is not available yet.** There is no plugin API, so LabAPI and EXILED plugins
-  can't be loaded.
 - **No public server list.** The public source does not include public server list
   registration or verification, and `!verify` and the other `!` central commands answer that the
   feature isn't included. It stays out until Northwood approves it.
+- **Plugin support is not available yet.** There is no plugin API, so LabAPI and EXILED plugins
+  can't be loaded.
 - **Look-at and hand IK** on hitboxes use an in-house solver, because Unity's is closed source.
 - **PhysX version.** rust-sl builds PhysX 4.1.1 and the game uses 4.1.2.
 - **Holiday content** follows the original holiday checks and is off in the stock 15.0 build.

@@ -1,5 +1,6 @@
 //! Effects.Outlines: the player outlines the server hands out for status
 //! effects, the detonated warhead and the `outline` command.
+use crate::HashMap;
 use crate::{
     inventory::effects::index::{CARDIAC_ARREST, CORRODING, HEXED, TRAUMATIZED},
     roles::{RoleTypeId as Role, Team},
@@ -7,7 +8,7 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, stable_hash, NetworkWriter};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// Who sees an outline: the OutlineEffect subclass.
 #[derive(Clone, Copy, Debug, PartialEq)]

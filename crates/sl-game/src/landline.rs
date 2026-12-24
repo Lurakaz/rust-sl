@@ -78,8 +78,10 @@ impl Behaviour for PhoneView {
 
 /// Server state of one LandlinePhone.
 struct Phone {
-    net: u32,
-    component: usize,
+    /// Every (netId, ComponentIndex) that syncs the component. A nested
+    /// identity shares its behaviours with its parent, and its own Awake sets
+    /// netIdentity last, so clients address the last one.
+    views: Vec<(u32, usize)>,
     position: Vec3,
     state: i32,
     /// `_ringingSw` and `_cooldownSw` start times.
@@ -87,6 +89,17 @@ struct Phone {
     cooldown: f64,
     /// `_remainingAutoHangup`.
     hangup: f32,
+}
+
+impl Phone {
+    /// NetworkBehaviour.netIdentity and ComponentIndex.
+    fn identity(&self) -> (u32, usize) {
+        *self.views.last().expect("a registered phone has a view")
+    }
+}
+/// Whether two extracted transforms are the same LandlinePhone.
+pub(crate) fn same_phone(a: Vec3, b: Vec3) -> bool {
+    crate::tesla::distance(a, b) < 0.01
 }
 
 /// LandlineCallManager.PhoneUser.
@@ -108,9 +121,12 @@ pub(crate) struct Landlines {
 
 impl Landlines {
     pub(crate) fn register(&mut self, net: u32, component: usize, position: Vec3) {
+        if let Some(phone) = self.phones.iter_mut().find(|p| same_phone(p.position, position)) {
+            phone.views.push((net, component));
+            return;
+        }
         self.phones.push(Phone {
-            net,
-            component,
+            views: vec![(net, component)],
             position,
             state: state::IDLE,
             ringing: 0.,
@@ -122,12 +138,12 @@ impl Landlines {
         let phone = phone?;
         self.phones
             .iter()
-            .position(|p| p.net == phone.net_id && p.component == usize::from(phone.component_index))
+            .position(|p| p.views.contains(&(phone.net_id, usize::from(phone.component_index))))
     }
     pub(crate) fn reference(&self, phone: usize) -> Option<NetworkBehaviourRef> {
-        self.phones.get(phone).map(|p| NetworkBehaviourRef {
-            net_id: p.net,
-            component_index: p.component as u8,
+        self.phones.get(phone).map(|p| {
+            let (net_id, component) = p.identity();
+            NetworkBehaviourRef { net_id, component_index: component as u8 }
         })
     }
     pub(crate) fn position(&self, phone: usize) -> Vec3 {
@@ -146,7 +162,7 @@ impl World {
             return;
         }
         phone.state = new;
-        let (net, component) = (phone.net, phone.component);
+        let views = phone.views.clone();
         // LandlinePhone.OnStateChanged.
         match new {
             state::DIALING_OUT | state::RINGING => phone.ringing = now,
@@ -160,7 +176,9 @@ impl World {
         } else if !matches!(new, state::DIALING_OUT | state::RINGING) {
             self.landlines.in_call.retain(|&p| p != i);
         }
-        self.edit::<PhoneView>(net, component, 1).state = new;
+        for (net, component) in views {
+            self.edit::<PhoneView>(net, component, 1).state = new;
+        }
         if new == state::DISCONNECTED {
             if let [last] = self.landlines.in_call[..] {
                 self.disconnect_phone(last, now);
@@ -201,7 +219,7 @@ impl World {
     /// InteractionCoordinator for a phone; its only collider has id 0 and no
     /// verification offset.
     pub(crate) fn interact_phone(&mut self, srv: &Server, player: u32, net: u32, collider: u8) -> bool {
-        let Some(i) = self.landlines.phones.iter().position(|p| p.net == net) else {
+        let Some(i) = self.landlines.phones.iter().position(|p| p.identity().0 == net) else {
             return false;
         };
         let point = self.landlines.phones[i].position;
@@ -347,7 +365,7 @@ mod tests {
         l.set_role(b, Role::Scientist);
         let n = l.world.landlines.phones.len();
         assert!(n > 1);
-        let (net, component) = (l.world.landlines.phones[0].net, l.world.landlines.phones[0].component);
+        let (net, component) = l.world.landlines.phones[0].identity();
         stand_at(&mut l, a, 0);
         assert!(l.world.interact_phone(&l.server, a, net, 0));
         let mut expected = vec![state::RINGING; n];
@@ -383,6 +401,73 @@ mod tests {
             l.world.update_landlines(&mut l.server, 1.);
         }
         assert_eq!(states(&l)[..2], [state::DISCONNECTED; 2]);
+    }
+
+    /// The whole flow as two clients drive it, from every phone of the map:
+    /// CmdServerInteract on both handsets, SelfReportMessage, then speech.
+    #[tokio::test]
+    async fn every_phone_places_a_call_and_carries_voice() {
+        const REPORT: &str = "PlayerRoles.Voice.LandlinePhones.LandlineCallManager+SelfReportMessage";
+        const PROXIMITY: u8 = 1;
+        let mut l = Lobby::new(2, Default::default()).await;
+        l.world.generate_layout(&mut l.server, 1);
+        let [a, b] = l.players[..] else { unreachable!() };
+        l.set_role(a, Role::ClassD);
+        l.set_role(b, Role::Scientist);
+        let speaker = l.world.player_id(a).unwrap() as u8;
+        let n = l.world.landlines.phones.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            // The handset hangs where the room's InteractableCollider is.
+            let nearest = l.world.layout.room_at(l.world.landlines.position(i));
+            assert!(nearest.is_some(), "phone {i} is outside every room");
+            stand_at(&mut l, a, i);
+            stand_at(&mut l, b, j);
+            let [caller, called] = [i, j].map(|p| l.world.landlines.reference(p).unwrap());
+            l.interact(a, caller.net_id, 0);
+            assert_eq!((states(&l)[i], states(&l)[j]), (state::DIALING_OUT, state::RINGING), "phone {i}");
+            l.interact(b, called.net_id, 0);
+            l.world.update_landlines(&mut l.server, 0.02);
+            assert_eq!((states(&l)[i], states(&l)[j]), (state::IN_CALL, state::IN_CALL), "phone {i}");
+            // Every identity that syncs the component agrees on its state.
+            for &(net, component) in &l.world.landlines.phones[i].views {
+                assert_eq!(l.world.get::<PhoneView>(net, component).unwrap().state, state::IN_CALL);
+            }
+            l.drain();
+            for (hub, phone) in [(a, caller), (b, called)] {
+                let mut body = phone.net_id.to_le_bytes().to_vec();
+                body.push(phone.component_index);
+                l.receive(hub, REPORT, &body);
+            }
+            assert_eq!(l.outgoing(b, SYNC).len(), 2);
+            crate::voice::tests::audio(&mut l, b);
+            let frame = [speaker, PROXIMITY, 2, 0, 0x42, 0x17];
+            l.receive(a, crate::voice::MESSAGE, &frame);
+            assert_eq!(crate::voice::tests::audio(&mut l, b), [frame], "phone {i}");
+            // Alone at the handset, interacting again hangs up both ends.
+            l.interact(a, caller.net_id, 0);
+            assert_eq!((states(&l)[i], states(&l)[j]), (state::DISCONNECTED, state::DISCONNECTED), "phone {i}");
+            l.world.update_landlines(&mut l.server, 0.02);
+            assert!(l.world.landlines.users.is_empty());
+            l.receive(a, crate::voice::MESSAGE, &frame);
+            let near = crate::tesla::distance(l.world.landlines.position(i), l.world.landlines.position(j)) < 36.;
+            assert_eq!(crate::voice::tests::audio(&mut l, b).is_empty(), !near, "phone {i}");
+            for p in 0..n {
+                l.world.set_phone_state(p, state::IDLE, 0.);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_identities_share_one_phone() {
+        let mut l = Lobby::new(1, Default::default()).await;
+        l.world.generate_layout(&mut l.server, 1);
+        let shared: Vec<_> = l.world.landlines.phones.iter().filter(|p| p.views.len() > 1).collect();
+        assert_eq!(shared.len(), 1);
+        // One TESTROOM phone keeps its plain name on both identities.
+        for &(net, component) in &shared[0].views {
+            assert_eq!(l.world.get::<PhoneView>(net, component).unwrap().name, "TESTROOM");
+        }
     }
 
     #[test]

@@ -101,7 +101,7 @@ pub(super) fn generate(rooms: &[Placed], seed: i32) -> Vec<Spawn> {
     distribute(rooms, seed, &mut crate::unity_random::stream())
 }
 
-fn distribute(rooms: &[Placed], seed: i32, unity: &mut UnityRandom) -> Vec<Spawn> {
+fn distribute(rooms: &[Placed], seed: i32, unity: &mut UnityRandom<impl crate::unity_random::Source>) -> Vec<Spawn> {
     let mut sockets = resolve(rooms);
     let mut rng = Random::new(seed);
     let mut queue = Vec::new();

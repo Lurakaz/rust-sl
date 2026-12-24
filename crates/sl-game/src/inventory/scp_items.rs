@@ -70,6 +70,7 @@ impl World {
             Some(ItemType::Jailbird) => self.jailbird_holstered(srv, id, serial),
             Some(ItemType::SCP1509) => self.scp1509_holstered(srv, id, serial),
             Some(ItemType::MicroHID) => self.micro_holstered(srv, serial),
+            Some(kind) if super::is_keycard(kind) => self.keycard_inspect(srv, serial, kind, false),
             _ => {}
         }
         self.scp1344_holstered(srv, serial);
@@ -85,6 +86,7 @@ impl World {
             ItemType::MarshmallowItem => self.inventory.marshmallows.remove(serial),
             ItemType::SCP1507Tape => self.tape_removed(serial),
             ItemType::MicroHID => self.micro_removed(srv, serial),
+            ItemType::KeycardChaosInsurgency => self.inventory.cards.snakes.remove(serial),
             _ => {}
         }
     }

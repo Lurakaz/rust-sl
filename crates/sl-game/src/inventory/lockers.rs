@@ -1,7 +1,8 @@
 //! Locker, LockerChamber and the MicroHID pedestal placed inside room prefabs.
+use crate::HashMap;
 use super::{pickups::Info, template, ItemType, World};
 use crate::layout::{
-    doors::Policy,
+    doors::{permissions::Requester, Policy},
     geometry::{pose, Pose},
     rigs::{Instance, Mover},
 };
@@ -9,7 +10,6 @@ use rapier3d::prelude::{Point as Point3, Vector};
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, rpc::function_hash, NetworkWriter};
-use std::collections::HashMap;
 
 const DENIED_RPC: &str = "System.Void MapGeneration.Distributors.Locker::RpcPlayDenied(System.Byte,Interactables.Interobjects.DoorUtils.DoorPermissionFlags)";
 const DRAWER_MESSAGE: &str = "RelativePositioning.LockerWaypoint+LockerWaypointAssignMessage";
@@ -51,6 +51,8 @@ struct ChamberData {
     /// follows those of the spawnpoints.
     waypoint: Option<(crate::layout::LocalPose, [f32; 3], [f32; 3])>,
     time: f32,
+    /// RequesterLogSignature.
+    signature: String,
 }
 
 /// A world position and rotation.
@@ -583,6 +585,7 @@ impl World {
             return;
         }
         let policy = Policy { required: chamber.data.perms, require_all: true, bypass_2176: false };
+        let requester = Requester { required: chamber.data.perms, signature: chamber.data.signature.clone() };
         let (flags, callback) = self.facility_permissions(player);
         let allowed = locker.kind != Kind::MicroHid && policy.check(flags);
         if !allowed {
@@ -591,7 +594,7 @@ impl World {
                 let mut payload = vec![collider];
                 payload.extend(flags.to_le_bytes());
                 srv.send_rpc(net, component as u8, function_hash(DENIED_RPC), &payload, RELIABLE, true);
-                self.permission_used(srv, callback, false);
+                self.permission_used(srv, callback, false, &requester);
                 self.inventory.lockers.list[l].denied = DENIED_COOLDOWN;
             }
             return;
@@ -599,7 +602,7 @@ impl World {
         let open = !chamber.open;
         self.chamber_set_door(srv, l, c, open);
         self.refresh_opened(l);
-        self.permission_used(srv, callback, true);
+        self.permission_used(srv, callback, true, &requester);
     }
 
     pub(crate) fn update_lockers(&mut self, srv: &mut Server, dt: f32) {

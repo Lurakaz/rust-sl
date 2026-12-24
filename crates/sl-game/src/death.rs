@@ -1,6 +1,7 @@
 //! PlayerStats.KillPlayer in stock order: ragdoll, inventory drop, the
 //! Spectator transition with its death screen, and the console notice. Also
 //! the spectator target sync, Overwatch and persistent Overwatch tracking.
+use crate::{HashMap, HashSet};
 use crate::{
     damage::DamageHandler,
     roles::{PlayerRoleManager, RoleChangeReason, RoleTypeId as Role, SpawnPoint},
@@ -9,7 +10,6 @@ use crate::{
 };
 use sl_core::{ComponentMeta, Identity, Server};
 use sl_mirror::{NetworkWriter, Result, WireWrite};
-use std::collections::{HashMap, HashSet};
 pub(crate) mod ragdolls;
 
 /// BasicRagdoll.ClientFreezeRpc. Only plugins invoke it in the stock server.
@@ -203,6 +203,7 @@ impl World {
         }
         // PlayerStats.OnAnyPlayerDied.
         self.log_death(id, &handler);
+        self.metrics_death(id, &handler);
         self.achievements_died(srv, id, &handler);
         self.round_on_died(&handler);
         self.kill_objective(srv, id, &handler);
@@ -358,7 +359,7 @@ impl World {
             .unwrap_or(world);
         let nick = self
             .get::<crate::state::NicknameSync>(id, 3)
-            .and_then(|n| n.display.0.clone().or_else(|| n.nick.0.clone()));
+            .map(|n| n.shown());
         self.deaths.ragdoll_serial = self.deaths.ragdoll_serial.checked_add(1).unwrap_or(1);
         let scale = template.scale.map(|v| v * size);
         let data = RagdollData {
@@ -756,7 +757,9 @@ mod tests {
         let own = sync.iter().find(|m| m[2..6] == a.to_le_bytes()).unwrap();
         let mut screen = vec![Role::Spectator as u8, 255, 1];
         screen.extend(b.to_le_bytes());
-        screen.extend([1, 0, Role::Scp173 as u8]);
+        // A nickname that was never set reads "(null)".
+        screen.extend(*b"\x07\0(null)");
+        screen.push(Role::Scp173 as u8);
         assert_eq!(own[6..], screen);
         let other = l.outgoing(b, "PlayerRoles.RoleSyncInfo");
         assert_eq!(
@@ -780,6 +783,21 @@ mod tests {
         );
         assert!((l.server.identity(a).unwrap().position[1] - before[1]).abs() < 0.01);
         assert!(!l.world.deaths.spectating.contains_key(&a));
+    }
+
+    #[tokio::test]
+    async fn a_round_starts_with_someone_in_overwatch() {
+        let mut l = Lobby::new(3, Default::default()).await;
+        let [a, b, c] = l.players[..] else { panic!() };
+        l.world.set_overwatch(&mut l.server, a, true);
+        for id in [a, b, c] {
+            l.set_role(id, Role::None);
+        }
+        // Placing the overwatch draws random numbers in the middle of the assignment.
+        l.world.assign_roles(&mut l.server);
+        let role = |id| l.world.current_role(id).unwrap().role;
+        assert_eq!(role(a), Role::Overwatch);
+        assert!([b, c].into_iter().all(|id| !matches!(role(id), Role::None | Role::Overwatch)));
     }
 
     #[tokio::test]

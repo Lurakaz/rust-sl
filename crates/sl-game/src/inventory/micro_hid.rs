@@ -1,5 +1,6 @@
 //! MicroHIDItem: CycleController phases, the three firing modes, energy,
 //! damage, the overcharge explosion and the synced databases.
+use crate::HashMap;
 use super::{firearms::autosync, ItemType, World};
 use crate::{
     damage::{DamageHandler, Hitbox, Kind},
@@ -10,7 +11,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{ConnId, Identity, Server, RELIABLE};
 use sl_mirror::{NetworkReader, NetworkWriter};
-use std::collections::HashMap;
 
 /// Subcomponent sync ids in the AllSubcomponents order of the prefab.
 pub(super) mod module {

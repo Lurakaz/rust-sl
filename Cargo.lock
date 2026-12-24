@@ -119,10 +119,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bit-set"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+dependencies = [
+ "bit-vec 0.8.0",
+]
+
+[[package]]
 name = "bit-vec"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2c54ff287cfc0a34f38a6b832ea1bd8e448a330b3e40a50859e6488bee07f22"
+
+[[package]]
+name = "bit-vec"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
 name = "bitflags"
@@ -461,6 +476,17 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fancy-regex"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e24cb5a94bcae1e5408b0effca5cd7172ea3c5755049c5f3af4cd283a165298"
+dependencies = [
+ "bit-set",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -1464,7 +1490,7 @@ checksum = "87360935d1a54802efe0ddf908489436bb49c84865c36c930131843c7b1dc97d"
 dependencies = [
  "approx",
  "arrayvec",
- "bit-vec",
+ "bit-vec 0.7.0",
  "bitflags",
  "crossbeam",
  "downcast-rs",
@@ -1811,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "sl-auth"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -1831,27 +1857,29 @@ dependencies = [
 
 [[package]]
 name = "sl-config"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "sl-core"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "sl-mirror",
  "sl-netlib",
+ "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "sl-game"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "aes-gcm",
  "allocation-counter",
  "base64 0.22.1",
+ "fancy-regex",
  "hmac",
  "icu_properties",
  "p384",
@@ -1859,6 +1887,7 @@ dependencies = [
  "rand 0.8.8",
  "rapier3d",
  "regex",
+ "rustc-hash",
  "serde",
  "serde_json",
  "sha1",
@@ -1876,20 +1905,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "sl-overseer"
-version = "1.1.0"
-dependencies = [
- "chrono",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "sl-mirror"
-version = "0.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "sl-netlib"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
  "rand 0.8.8",
  "socket2 0.5.10",
@@ -1900,19 +1921,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "sl-overseer"
+version = "1.2.0"
+dependencies = [
+ "chrono",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "sl-physics"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "physx-sys",
  "rapier3d",
+ "rustc-hash",
 ]
 
 [[package]]
 name = "sl-server"
-version = "0.1.0"
+version = "1.2.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "parking_lot",
+ "rand 0.8.8",
  "regex",
  "reqwest",
  "serde",

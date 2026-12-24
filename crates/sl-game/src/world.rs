@@ -1,10 +1,11 @@
 //! NetworkBehaviour dispatch and lifecycle.
+use crate::HashMap;
 use crate::{auth::Auth, join::Session, player, wire};
 use sl_core::{EntityStore, Identity, Server};
 use sl_mirror::{Error, NetworkReader, NetworkWriter, Result};
 use std::{
     any::Any,
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
 };
 
 pub(crate) trait Behaviour: Any {
@@ -99,13 +100,14 @@ pub struct World {
     pub(crate) uptime: f32,
     /// Time.smoothDeltaTime.
     pub(crate) smooth_delta: f32,
-    /// Fator de vida extra dos SCPs quando há excesso de SCPs (RoleAssigner).
+    /// The extra health of SCPs when there are more of them than usual (RoleAssigner).
     pub(crate) scp_overflow: Option<f32>,
     pub(crate) deaths: crate::death::Deaths,
     pub(crate) intercom: crate::voice::Intercom,
     pub(crate) landlines: crate::landline::Landlines,
     pub(crate) audio_logs: Vec<crate::audio_log::AudioLog>,
     pub(crate) snowpiles: Vec<crate::snowpile::Snowpile>,
+    pub(crate) mouse: Option<crate::mouse::Mouse>,
     pub(crate) holidays: crate::holidays::Holidays,
     pub(crate) computers: HashMap<u32, crate::scp079::Computer>,
     pub(crate) rewards079: crate::scp079::Rewards,
@@ -116,6 +118,10 @@ pub struct World {
     pub(crate) outlines: crate::outlines::Outlines,
     pub(crate) lines: crate::join::DrawableLines,
     pub(crate) logs: crate::server_logs::ServerLogs,
+    pub(crate) query: crate::query::Query,
+    pub(crate) metrics: crate::metrics::Metrics,
+    /// CmdBinding.Bindings: key codes and commands.
+    pub(crate) bindings: Vec<(i32, String)>,
     pub(crate) achievements: crate::achievements::Achievements,
     pub(crate) afk: crate::afk::Afk,
     /// The static ChaosCarAnimPlayer.LastFrame, kept over round restarts.
@@ -150,7 +156,7 @@ impl World {
         crate::unity_random::initialize();
         Self {
             ticket_path: None,
-            human_history: HashMap::new(),
+            human_history: HashMap::default(),
             assignment: None,
             holiday: Default::default(),
             layout: Default::default(),
@@ -170,9 +176,9 @@ impl World {
                 test_central: false,
                 moderation: None,
             },
-            defined_settings: HashMap::new(),
-            pending_settings: HashMap::new(),
-            sessions: HashMap::new(),
+            defined_settings: HashMap::default(),
+            pending_settings: HashMap::default(),
+            sessions: HashMap::default(),
             host: None,
             pending_start: Vec::new(),
             fixed_remainder: 0.,
@@ -185,6 +191,7 @@ impl World {
             landlines: Default::default(),
             audio_logs: Vec::new(),
             snowpiles: Vec::new(),
+            mouse: None,
             holidays: Default::default(),
             computers: Default::default(),
             rewards079: Default::default(),
@@ -194,6 +201,9 @@ impl World {
             outlines: Default::default(),
             lines: Default::default(),
             logs: Default::default(),
+            query: Default::default(),
+            metrics: Default::default(),
+            bindings: Vec::new(),
             achievements: Default::default(),
             afk: Default::default(),
             chaos_car_frame: 0,
@@ -215,11 +225,20 @@ impl World {
             friendly_fire: Default::default(),
             movement: Default::default(),
             ids: PlayerIds::default(),
-            entities: HashMap::new(),
+            entities: HashMap::default(),
         }
     }
     pub fn with_ticket_path(mut self, path: std::path::PathBuf) -> Self {
         self.ticket_path = Some(path);
+        self
+    }
+    /// CmdBinding.LoadFile: a `key:command` per line of cmdbinding.txt.
+    pub fn with_command_bindings(mut self, file: &str) -> Self {
+        let bind = |line: &str| {
+            let mut fields = line.split(':');
+            Some((fields.next()?.trim().parse().ok()?, fields.next()?.to_owned()))
+        };
+        self.bindings = file.lines().filter_map(bind).collect();
         self
     }
     pub fn with_tcp_console(mut self, buffers: [i32; 4]) -> Self {
@@ -286,6 +305,9 @@ impl World {
         self.lines = old.lines;
         self.holidays = old.holidays.carry();
         self.logs = old.logs.carry();
+        self.query = old.query;
+        self.metrics = old.metrics;
+        self.bindings = old.bindings;
         self.accuracy_stats = old.accuracy_stats;
         self.ticket_path = old.ticket_path;
         self.human_history = old.human_history;
@@ -335,6 +357,10 @@ impl EntityStore for World {
             self.pending_start.push(id.net_id);
             let player_id = self.ids.allocate(id.net_id);
             self.entities.insert(id.net_id, player::components());
+            let life = self.metrics.next_life();
+            self.edit::<crate::roles::PlayerRoleManager>(id.net_id, crate::roles::MANAGER, 0).life = life;
+            let range = self.auth.config.player_info_range;
+            self.edit::<crate::state::NicknameSync>(id.net_id, 3, 0).range = range;
             let (holiday, protection) = (self.holiday, self.auth.config.spawn_protect_enabled);
             let effects = self.edit::<crate::state::PlayerEffectsController>(id.net_id, 2, 0);
             effects.holiday = holiday;
@@ -382,6 +408,7 @@ impl EntityStore for World {
         }
     }
     fn on_destroyed(&mut self, n: u32) {
+        self.metrics_left(n);
         if self.host == Some(n) {
             self.host = None;
         }

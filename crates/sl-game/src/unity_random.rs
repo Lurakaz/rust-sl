@@ -1,7 +1,7 @@
 //! Process-wide UnityEngine.Random stream, independent of map System.Random.
 use rapier3d::prelude::Vector;
 use std::{
-    sync::{LazyLock, Mutex, MutexGuard},
+    sync::{LazyLock, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -24,15 +24,47 @@ thread_local! {
     pub(crate) static ROUND_STREAM: std::cell::Cell<Option<&'static Mutex<UnityRandom>>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn stream() -> MutexGuard<'static, UnityRandom> {
-    #[cfg(test)]
-    if let Some(stream) = ROUND_STREAM.get() {
-        return stream.lock().unwrap();
+pub(crate) trait Source {
+    fn next(&mut self) -> u32;
+}
+impl Source for [u32; 4] {
+    fn next(&mut self) -> u32 {
+        let [x, y, z, w] = *self;
+        let t = x ^ (x << 11);
+        let result = w ^ (w >> 19) ^ t ^ (t >> 8);
+        *self = [y, z, w, result];
+        result
     }
-    STREAM.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// The process-wide state, locked for one draw at a time. Whoever holds the
+/// stream may call something that draws as well.
+pub(crate) struct Shared;
+impl Shared {
+    fn with<T>(&self, run: impl FnOnce(&mut [u32; 4]) -> T) -> T {
+        #[cfg(test)]
+        if let Some(stream) = ROUND_STREAM.get() {
+            return run(&mut stream.lock().unwrap().0);
+        }
+        run(&mut STREAM.lock().unwrap_or_else(|e| e.into_inner()).0)
+    }
+}
+impl Source for Shared {
+    fn next(&mut self) -> u32 {
+        self.with(Source::next)
+    }
 }
 
-pub(crate) struct UnityRandom(pub [u32; 4]);
+pub(crate) fn stream() -> UnityRandom<Shared> {
+    UnityRandom(Shared)
+}
+
+pub(crate) struct UnityRandom<S = [u32; 4]>(pub S);
+#[cfg(test)]
+impl UnityRandom<Shared> {
+    pub fn state(&self) -> [u32; 4] {
+        self.0.with(|state| *state)
+    }
+}
 impl UnityRandom {
     pub fn seed(seed: i32) -> Self {
         let mut state = [seed as u32; 4];
@@ -41,12 +73,10 @@ impl UnityRandom {
         }
         Self(state)
     }
+}
+impl<S: Source> UnityRandom<S> {
     fn next(&mut self) -> u32 {
-        let [x, y, z, w] = self.0;
-        let t = x ^ (x << 11);
-        let result = w ^ (w >> 19) ^ t ^ (t >> 8);
-        self.0 = [y, z, w, result];
-        result
+        self.0.next()
     }
     pub fn int(&mut self, min: i32, max: i32) -> i32 {
         match min.cmp(&max) {

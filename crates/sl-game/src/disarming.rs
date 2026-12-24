@@ -1,4 +1,5 @@
 //! InventorySystem.Disarming: DisarmedPlayers and DisarmingHandlers.
+use crate::HashMap;
 use crate::{
     blockers::blocked,
     inventory::{template, ItemType, INVENTORY},
@@ -7,7 +8,6 @@ use crate::{
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::HashMap;
 
 const LIST: &str = "InventorySystem.Disarming.DisarmedPlayersListMessage";
 /// ServerDisarmingDistanceSqrt and AutoDisarmDistanceSquared.

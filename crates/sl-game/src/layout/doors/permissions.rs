@@ -1,5 +1,6 @@
 //! DoorPermissionsPolicy.CheckPermissions(ReferenceHub), GetCombinedPermissions
 //! and the IDoorPermissionProvider roles and keycards.
+use crate::HashMap;
 use crate::{
     inventory::{ItemType, INVENTORY},
     roles::{RoleTypeId as Role, Team},
@@ -7,9 +8,7 @@ use crate::{
     World,
 };
 use serde::Deserialize;
-use sl_core::Server;
-use sl_mirror::{message_id, NetworkWriter};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 /// DoorPermissionFlags.
 pub(crate) mod flags {
@@ -59,7 +58,13 @@ fn items() -> &'static HashMap<i32, ItemPermissions> {
 }
 
 /// The held item as a provider: ItemType and serial (PermissionsUsedCallback).
-type Callback = Option<(ItemType, u16)>;
+pub(crate) type Callback = Option<(ItemType, u16)>;
+
+/// IDoorPermissionRequester.
+pub(crate) struct Requester {
+    pub required: u16,
+    pub signature: String,
+}
 
 impl World {
     pub(crate) fn held_item(&self, player: u32) -> Option<(ItemType, u16)> {
@@ -81,7 +86,7 @@ impl World {
             }
         } else if let Some([c, a, admin]) = data.keycard {
             keycard_levels(c, a, admin)
-        } else if data_is_custom_keycard(kind) {
+        } else if crate::inventory::is_keycard(kind) {
             self.custom_permissions(serial)
         } else {
             return None;
@@ -188,52 +193,11 @@ impl World {
         let Some(item) = items().get(&(kind as i32)) else { return (flags, None) };
         if let Some([c, a, admin]) = item.keycard {
             flags |= keycard_levels(c, a, admin);
-        } else if data_is_custom_keycard(kind) {
+        } else if crate::inventory::is_keycard(kind) {
             flags |= self.custom_permissions(serial);
         } else {
             return (flags, None);
         }
         (flags, Some((kind, serial)))
-    }
-
-    /// KeycardItem.OnUsed: AutosyncRpc to every ready client with the
-    /// OnKeycardUsed subheader and the result.
-    pub(crate) fn permission_used(&mut self, srv: &mut Server, callback: Callback, success: bool) {
-        let Some((kind, serial)) = callback else {
-            return;
-        };
-        self.animation_cue(crate::movement::bodies::Cue::Keycard(serial));
-        srv_send_to_ready(srv, &keycard_used_message(kind, serial, success));
-        if success && kind == ItemType::SurfaceAccessPass {
-            self.single_use_card_used(serial);
-        }
-    }
-}
-
-/// KeycardItem with CustomPermsDetail (no predefined levels in items.json).
-fn data_is_custom_keycard(kind: ItemType) -> bool {
-    crate::inventory::template(kind).is_some_and(|t| t.cls.ends_with("KeycardItem"))
-}
-
-/// AutosyncMessage(serial, type, payload length, [OnKeycardUsed, success]).
-pub(crate) fn keycard_used_message(kind: ItemType, serial: u16, success: bool) -> NetworkWriter {
-    let mut w = NetworkWriter::new();
-    w.write_u16(message_id("InventorySystem.Items.Autosync.AutosyncMessage"));
-    w.write_u16(serial);
-    w.write_u8(kind as i32 as u8);
-    w.write_u8(2);
-    w.write_u8(1);
-    w.write_bool(success);
-    w
-}
-
-fn srv_send_to_ready(srv: &mut Server, message: &NetworkWriter) {
-    let ready: Vec<_> = srv
-        .connections()
-        .filter(|c| c.is_ready)
-        .map(|c| c.id)
-        .collect();
-    for c in ready {
-        srv.send_bytes(c, message.as_slice(), sl_core::RELIABLE);
     }
 }

@@ -1,10 +1,11 @@
 //! PlayerRoleManager, RoleSyncInfo and RoleAssigner.
+use crate::HashSet;
 use crate::unity_random::UnityRandom;
 use crate::{world::Behaviour, World};
 use rand::seq::SliceRandom;
 use sl_core::Server;
 use sl_mirror::{message_id, NetworkWriter};
-use std::{collections::HashSet, time::Instant};
+use std::time::Instant;
 
 #[repr(i8)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,6 +186,8 @@ impl SpawnPoint {
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerRoleManager {
+    /// UniqueLifeIdentifier, assigned with the role.
+    pub life: u32,
     pub role: Role,
     pub reason: RoleChangeReason,
     pub flags: u8,
@@ -197,6 +200,7 @@ pub struct PlayerRoleManager {
 impl Default for PlayerRoleManager {
     fn default() -> Self {
         Self {
+            life: 0,
             role: Role::None,
             reason: RoleChangeReason::None,
             flags: 255,
@@ -259,7 +263,7 @@ impl PlayerRoleManager {
 // Scp953DisguiseBase entries with _isDefaultOption enabled, in registry order.
 const DISGUISES: [Role; 3] = [Role::ClassD, Role::FacilityGuard, Role::Scientist];
 // RandomElement.RandomItem(predicate) samples each eligible item in order.
-fn default_disguise(rng: &mut UnityRandom) -> Role {
+fn default_disguise(rng: &mut UnityRandom<impl crate::unity_random::Source>) -> Role {
     let mut chosen = DISGUISES[0];
     for (i, &role) in DISGUISES.iter().enumerate() {
         if rng.index(i + 1) == 0 {
@@ -292,7 +296,7 @@ impl World {
         self.scp1509_role_set(id);
         self.scp127_role_set(id);
         self.firearms_role_set(srv, id, role.role);
-        let prev = self.current_role(id).unwrap().role;
+        let PlayerRoleManager { role: prev, life: prev_life, .. } = *self.current_role(id).unwrap();
         self.remember_role(id);
         if prev == Role::Scp106 && role.role == Role::Spectator && role.reason == RoleChangeReason::Died {
             self.traumatized_role_changed(id);
@@ -330,6 +334,7 @@ impl World {
         // after the spawn handler has finished, even without a stolen name.
         self.fox_role_change(id, &mut role);
         self.reset_movement(srv, id, &mut role);
+        role.life = self.metrics.next_life();
         *self.edit::<PlayerRoleManager>(id, MANAGER, 0) = role;
         // Scp914UpgradeHandler checks PreviousOwner.LifeIdentifier, even on
         // a respawn into the same role. Discard expired pickup ownership.
@@ -338,6 +343,7 @@ impl World {
                 body.previous_owner = None;
             }
         }
+        self.metrics.role_changed(prev_life, role.life, role.role, role.reason);
         self.hazards_role_changed(id);
         self.clouds_role_changed(id);
         self.scp939_role_change(id, role.role);
@@ -413,7 +419,7 @@ impl World {
         &self,
         players: &mut Vec<u32>,
         count: usize,
-        rng: &mut UnityRandom,
+        rng: &mut UnityRandom<impl crate::unity_random::Source>,
     ) -> Vec<u32> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         // Hold a stable sidecar lock across the ticket file replacement.
@@ -513,9 +519,8 @@ impl World {
                             .settings
                             .spawn
                             .as_ref()
-                            .and_then(|p| p.1.get(&(r as i8)))
-                            .copied()
-                            .unwrap_or(0) as i32
+                            .and_then(|p| p.1.iter().find(|(role, _)| *role == r as i8))
+                            .map_or(0, |&(_, weight)| i32::from(weight))
                     };
                     preference(role) - scps[i + 1..].iter().copied().map(preference).sum::<i32>()
                 })
@@ -552,7 +557,6 @@ impl World {
             history[4] = role;
             roles.push((id, role));
         }
-        drop(rng);
         // SCP-953 assigns its disguise after other spawnpoint handlers.
         roles.sort_by_key(|(_, r)| match r {
             Role::Scp953 => 2,
@@ -602,7 +606,7 @@ fn save_tickets(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-fn pick_tickets(players: &mut [u32], tickets: &mut [i32], count: usize, rng: &mut UnityRandom) {
+fn pick_tickets(players: &mut [u32], tickets: &mut [i32], count: usize, rng: &mut UnityRandom<impl crate::unity_random::Source>) {
     if count == 0 {
         return;
     }
@@ -698,7 +702,7 @@ impl Assignment {
                 humans,
                 clock: 0,
                 start: Instant::now(),
-                spawned: HashSet::new(),
+                spawned: HashSet::default(),
             },
             count,
             overflow,
@@ -725,7 +729,7 @@ const SCPS: [Role; 8] = [
     Role::Scp953,
     Role::Scp3114,
 ];
-fn weighted(weights: &[f32], rng: &mut UnityRandom) -> usize {
+fn weighted(weights: &[f32], rng: &mut UnityRandom<impl crate::unity_random::Source>) -> usize {
     let roll = weights.iter().sum::<f32>() * rng.value();
     let mut cumulative = 0.;
     for (i, &weight) in weights.iter().enumerate() {
@@ -736,7 +740,7 @@ fn weighted(weights: &[f32], rng: &mut UnityRandom) -> usize {
     }
     weights.len() - 1
 }
-fn choose_scps(count: usize, holiday: crate::Holiday, rng: &mut UnityRandom) -> Vec<Role> {
+fn choose_scps(count: usize, holiday: crate::Holiday, rng: &mut UnityRandom<impl crate::unity_random::Source>) -> Vec<Role> {
     let skeleton = matches!(
         holiday,
         crate::Holiday::Christmas | crate::Holiday::Halloween

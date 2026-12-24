@@ -229,7 +229,7 @@ impl Report {
 impl World {
     /// `NicknameSync.MyNick`.
     fn nickname(&self, id: u32) -> String {
-        self.get::<NicknameSync>(id, 3).and_then(|n| n.nick.0.clone()).unwrap_or_default()
+        self.get::<NicknameSync>(id, 3).map(|n| n.name().to_owned()).unwrap_or_default()
     }
 
     /// `UserCode_CmdReport`.

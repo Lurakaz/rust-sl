@@ -191,9 +191,9 @@ impl Default for Simulation {
                 scene: checked(PxPhysics_createScene_mut(sdk.physics, &desc)),
                 callback,
                 raw,
-                statics: HashMap::new(),
-                bodies: HashMap::new(),
-                owners: HashMap::new(),
+                statics: HashMap::default(),
+                bodies: HashMap::default(),
+                owners: HashMap::default(),
                 joints: Vec::new(),
                 impacts: Vec::new(),
                 disturbed: false,
@@ -226,7 +226,7 @@ impl Simulation {
         let mut at = *c.position();
         unsafe {
             let actor = checked(PxPhysics_createRigidStatic_mut(sdk.physics, &pose(at)));
-            if !sdk.attach(actor.cast(), c.shape(), &mut at, surface, true) {
+            if !sdk.attach(actor.cast(), c.shared_shape(), &mut at, surface, true) {
                 PxActor_release_mut(actor.cast());
                 return false;
             }
@@ -334,7 +334,7 @@ impl Simulation {
             let actor = checked(PxPhysics_createRigidDynamic_mut(sdk.physics, &at));
             for part in parts {
                 let mut local = part.local;
-                sdk.attach(actor.cast(), part.shape.as_ref(), &mut local, &part.surface, false);
+                sdk.attach(actor.cast(), &part.shape, &mut local, &part.surface, false);
             }
             let body: *mut PxRigidBody = actor.cast();
             PxRigidBodyExt_setMassAndUpdateInertia_mut_1(body, state.mass, null(), false);
@@ -471,13 +471,18 @@ impl Sdk {
     unsafe fn attach(
         &mut self,
         actor: *mut PxRigidActor,
-        shape: &dyn Shape,
+        shape: &SharedShape,
         at: &mut Isometry<f32>,
         surface: &Surface,
         fixed: bool,
     ) -> bool {
         let native = self.convert(shape, at);
         if native.is_null() {
+            return false;
+        }
+        // Bodies cannot collide as a triangle mesh.
+        if !fixed && PxShape_getGeometryType(native) == PxGeometryType::eTRIANGLEMESH {
+            PxShape_release_mut(native);
             return false;
         }
         let material = self.physics_material(&surface.material);

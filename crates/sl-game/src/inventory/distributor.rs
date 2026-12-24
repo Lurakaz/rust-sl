@@ -1,9 +1,9 @@
 //! ItemDistributor: map item spawnpoints, distributor scenarios and the
 //! pickups held back until their trigger door opens.
+use crate::HashMap;
 use super::{pickups::Info, template, ItemType, World};
 use crate::layout::{scenarios, ItemSpawnpoint, LocalPose};
 use sl_core::Server;
-use std::collections::HashMap;
 
 /// A pickup created by ServerCreatePickup and registered to a door.
 pub(crate) struct Unspawned {

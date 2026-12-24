@@ -8,11 +8,13 @@ mod idle;
 mod localadmin;
 mod logs;
 mod preauth;
+mod query;
 mod reports;
 mod scene;
 mod serverlist;
 mod settings;
 mod shared;
+mod upnp;
 
 use app::ServerApp;
 use sl_game::{Game, RoundEvent, World, VERSION as VERSION_STRING};
@@ -101,6 +103,14 @@ async fn main() {
         info!("Continuing server startup sequence...");
     }
 
+    // ServerInitializer.CreateLobby.
+    let mut query = if cfg.game.enable_query {
+        Some(query::QueryServer::start(&cfg.game, port))
+    } else {
+        info!("Query port disabled in config!");
+        None
+    };
+
     // A2S_INFO (SteamServerInfo).
     let a2s = Arc::new(parking_lot::RwLock::new(SteamServerInfo {
         server_name: cfg.server_name.clone(),
@@ -126,6 +136,10 @@ async fn main() {
         }
     };
 
+    if cfg.game.forward_ports {
+        tokio::spawn(upnp::forward_port(cfg.ipv4_bind, port));
+    }
+
     let preauth_tx = preauth::spawn(cfg.preauth.clone(), shared.clone(), key.clone(), net.clone());
 
     let mut srv = Server::new(
@@ -139,11 +153,17 @@ async fn main() {
     let world = World::new(cfg.game.clone(), shared.preauth.clone(), key.clone())
         .with_auth_policy(test_central, shared.clone())
         .with_ticket_path(cfg.ticket_path.clone())
+        .with_command_bindings(&std::fs::read_to_string(cfg.app_folder.join("cmdbinding.txt")).unwrap_or_default())
         .with_shared_roles(&cfg.roles, &cfg.sharing, &cfg.groups, &cfg.members);
     let world = match &local_admin {
         Some(Ok(buffers)) => world.with_tcp_console(*buffers),
         _ => world,
     };
+    let mut world = world;
+    sl_game::prepare_physics();
+    if query.is_some() {
+        world.start_query();
+    }
     let mut app = ServerApp::new(world, shared.clone(), cfg.disconnect_drop);
     app.register_handlers(&mut srv);
 
@@ -195,7 +215,7 @@ async fn main() {
         tokio::sync::mpsc::unbounded_channel::<(u32, String, Result<String, String>)>();
     let (report_tx, mut report_rx) = tokio::sync::mpsc::unbounded_channel();
 
-    let log_writer = logs::LogWriter::new(cfg.app_folder.join("ServerLogs").join(port.to_string()));
+    let log_writer = logs::LogWriter::new(cfg.app_folder.clone(), port);
 
     // RefreshServerNameSafe drops the rich text tags for Steam.
     let name_tags = regex::Regex::new("<[^>]*>").expect("constant pattern");
@@ -214,7 +234,8 @@ async fn main() {
         let frame_time = if rate <= 0 { Duration::ZERO } else { Duration::from_secs_f64(1.0 / rate as f64) };
 
         srv.begin_frame();
-        let dt = last_frame.elapsed().as_secs_f32() * shared.idle.lock().time_scale();
+        // Physics that had to catch up on a long pause would cause the next one.
+        let dt = last_frame.elapsed().as_secs_f32().min(sl_game::MAX_FRAME_TIME) * shared.idle.lock().time_scale();
         last_frame = Instant::now();
 
         // NetworkEarlyUpdate: transport events.
@@ -247,6 +268,19 @@ async fn main() {
             }
             if let Some(out) = app.game.console_command(&mut srv, line) {
                 info!("{out}");
+            }
+        }
+
+        while let Some(event) = query.as_mut().and_then(|q| q.events.try_recv().ok()) {
+            match event {
+                query::Event::Connected { key, id } => app.game.query_connected(key, id),
+                query::Event::Authenticated { key, id, rights } => app.game.query_authenticated(key, id, rights),
+                query::Event::Command { line, .. } if line.len() > 1 && line.starts_with('!') => {
+                    info!("{}", server_list.command(&line));
+                }
+                query::Event::Command { key, line } => app.game.query_command(&mut srv, key, &line),
+                query::Event::Closed { key } => app.game.query_closed(key),
+                query::Event::Log(text) => app.game.log_query(&text),
             }
         }
 
@@ -288,6 +322,11 @@ async fn main() {
             app.game.print_console(&mut srv, &line);
         }
         console_feed.on.store(app.game.console_subscribed(), Ordering::Relaxed);
+        if let Some(query) = &query {
+            for (key, output) in app.game.take_query_output() {
+                query.send(key, output);
+            }
+        }
         for event in app.game.take_round_events() {
             match event {
                 RoundEvent::RestartTriggered => {
@@ -335,6 +374,9 @@ async fn main() {
                         next_cfg.preauth.online_mode = cfg.preauth.online_mode;
                         next_cfg.apply_lists(&shared);
                         let _ = preauth_tx.send(preauth::PreauthMsg::Reload(next_cfg.preauth.clone()));
+                        if let Some(query) = &query {
+                            query.reload(&next_cfg.game);
+                        }
                         srv.cfg.max_connections = next_cfg.max_connections;
                         app.disconnect_drop = next_cfg.disconnect_drop;
                         {
@@ -420,6 +462,9 @@ async fn main() {
     }
 
     info!("Shutting down...");
+    if let Some(query) = &query {
+        query.stop().await;
+    }
     let _ = preauth_tx.send(preauth::PreauthMsg::SetDelayConnections(true));
     srv.disconnect_all(&mut app);
     srv.late_update(&mut app);

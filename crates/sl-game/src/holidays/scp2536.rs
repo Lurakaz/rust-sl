@@ -1,4 +1,5 @@
 //! Christmas.Scp2536: the Christmas tree that visits players with gifts.
+use crate::HashMap;
 use crate::{
     layout::geometry::{pose, Pose},
     roles::{RoleTypeId as Role, Team},
@@ -8,7 +9,6 @@ use crate::{
 use rapier3d::prelude::{ColliderHandle, Point, SharedShape, Vector};
 use sl_core::{Identity, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkWriter};
-use std::collections::HashMap;
 
 const ASSET: u32 = 1205960739;
 const MOVE_TREE: &str =
@@ -117,7 +117,7 @@ impl World {
             ignored: Vec::new(),
             at: Pose::identity(),
             wrapped: [false; 5],
-            cooldowns: HashMap::new(),
+            cooldowns: HashMap::default(),
             solids: Vec::new(),
         });
         self.place_tree(srv, [0.; 3], [0., 0., 0., 1.]);

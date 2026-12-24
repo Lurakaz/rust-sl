@@ -1,5 +1,6 @@
 //! SCP-244: Scp244Item, Scp244DeployablePickup with its fog bounds and
 //! transfer conditions, Scp244Spawner and the Hypothermia status effect.
+use crate::HashMap;
 use super::effects::index::*;
 use super::{
     pickups::{Extra, Info},
@@ -13,7 +14,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
-use std::collections::HashMap;
 
 const HUME_BLOCK: &str = "InventorySystem.Items.Usables.Scp244.Hypothermia.HumeShieldSubEffect+HumeBlockMsg";
 const FORCED: &str = "InventorySystem.Items.Usables.Scp244.Hypothermia.Hypothermia+ForcedHypothermiaMessage";
@@ -564,7 +564,7 @@ impl World {
                 return false;
             }
             let radius = Self::scp244_diameter(state, pot) / 2.;
-            let closest = observer + dir * (center - observer).dot(&dir).clamp(0., magnitude);
+            let closest = observer + dir * crate::clamp((center - observer).dot(&dir), 0., magnitude);
             (center - closest).norm_squared() < radius * radius
         })
     }

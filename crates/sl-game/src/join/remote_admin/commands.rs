@@ -103,7 +103,7 @@ impl World {
             CommandSender::Player(id) => Some(id),
             CommandSender::Console => None,
         };
-        let bits = n.map_or(u64::MAX, |id| self.sessions[&id].permissions);
+        let bits = self.sender_permissions(n);
         let lower = name.to_ascii_lowercase();
         let command = permissions::command(name);
         let canonical = command.map_or(lower.as_str(), |c| c.command.as_str());

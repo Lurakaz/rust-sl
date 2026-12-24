@@ -1,9 +1,9 @@
 //! StructureDistributor and its queue of structures waiting on named doors.
+use crate::HashMap;
 use super::{geometry, tables, Layout, Registration, Spawn, Template, UnityRandom, Vec3, World};
 use crate::templates::{evaluate, Curve};
 use serde::Deserialize;
 use sl_core::Server;
-use std::collections::HashMap;
 
 #[derive(Deserialize)]
 pub(super) struct Point(Vec3, [f32; 4], Vec<u8>, String);
@@ -35,7 +35,7 @@ pub(super) struct Distributor {
 impl Settings {
     /// Draw every curve first. Guaranteed instances keep the prefab order.
     /// The remaining ones are removed at random, preserving the other indices.
-    fn queue(&self, rng: &mut UnityRandom) -> Vec<usize> {
+    fn queue(&self, rng: &mut UnityRandom<impl crate::unity_random::Source>) -> Vec<usize> {
         let mut queue = Vec::new();
         let mut optional = Vec::new();
         for (i, template) in self.templates.iter().enumerate() {
@@ -55,7 +55,7 @@ impl Settings {
         queue
     }
 
-    fn place(&'static self, layout: &Layout, rng: &mut UnityRandom) -> Vec<(&'static str, Spawn)> {
+    fn place(&'static self, layout: &Layout, rng: &mut UnityRandom<impl crate::unity_random::Source>) -> Vec<(&'static str, Spawn)> {
         let mut points = Vec::new();
         for room in &layout.rooms {
             let pose = room.pose();

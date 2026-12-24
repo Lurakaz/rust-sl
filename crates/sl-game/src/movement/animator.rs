@@ -3,13 +3,14 @@
 //!
 //! Only what moves a hitbox is evaluated. Unity's native look-at and limb IK
 //! solvers are not public, so `Look` and `Reach` are approximations of them.
+use crate::HashMap;
 use crate::templates::Curve;
 use rapier3d::{
     na::{Quaternion, UnitQuaternion},
     prelude::*,
 };
 use serde::Deserialize;
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 type Rotation = UnitQuaternion<f32>;
 const BODY_MUSCLES: usize = 55;
@@ -300,7 +301,7 @@ fn library() -> &'static Library {
     static LIBRARY: OnceLock<Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
         let raw: Raw = serde_json::from_str(include_str!("../../../../data/animators.json")).unwrap();
-        let mut names: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut names: HashMap<String, Vec<usize>> = HashMap::default();
         for (i, clip) in raw.clips.iter().enumerate() {
             names.entry(clip.name.clone()).or_default().push(i);
         }
@@ -834,7 +835,7 @@ impl Animator {
             }
             let mut sum = [0_f32; HUMAN];
             let mut total = 0.;
-            let mut bones: HashMap<usize, ([f32; 7], [f32; 2])> = HashMap::new();
+            let mut bones: HashMap<usize, ([f32; 7], [f32; 2])> = HashMap::default();
             for (playing, weight) in playing {
                 let state = &self.controller.machines[layer.machine].states[playing.state];
                 let flip = usize::try_from(state.flip).map_or(state.mirror, |i| self.params[i] != 0.);
@@ -852,7 +853,7 @@ impl Animator {
                     let mut values = [0_f32; HUMAN];
                     let mut start = [0_f32; HUMAN];
                     (values[6], start[6]) = (1., 1.);
-                    let mut parts: HashMap<usize, Part> = HashMap::new();
+                    let mut parts: HashMap<usize, Part> = HashMap::default();
                     for t in &clip.tracks {
                         let value = t.sample(time, clip.frames);
                         if t.channel < HUMAN {
@@ -951,7 +952,7 @@ impl Animator {
 
         let scale = |i: usize| Vector::from(rig.nodes[i].4);
         let mut frames: Vec<Isometry<f32>> = Vec::with_capacity(rig.nodes.len());
-        let mut skeleton: HashMap<u32, Isometry<f32>> = HashMap::new();
+        let mut skeleton: HashMap<u32, Isometry<f32>> = HashMap::default();
         for (i, node) in rig.nodes.iter().enumerate() {
             let (p, q) = locals[i];
             let q = Rotation::new_normalize(q);
@@ -1150,7 +1151,7 @@ impl Avatar {
             s.look(&rest, look, animator);
         }
         s.hands(reach, animator, size);
-        let mut out = HashMap::new();
+        let mut out = HashMap::default();
         for (i, &path) in self.paths.iter().enumerate().skip(1) {
             out.insert(path, s.at[i]);
         }

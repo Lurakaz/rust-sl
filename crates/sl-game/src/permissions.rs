@@ -1,6 +1,6 @@
 //! PermissionsHandler and the signed BadgeToken access policy.
+use crate::HashMap;
 use sl_config::{yaml::parse_comma_separated_string, YamlConfig};
-use std::collections::HashMap;
 
 // PlayerPermissions, in bit order.
 pub(crate) const NAMES: [&str; 32] = [
@@ -113,7 +113,7 @@ impl Permissions {
     }
     pub(crate) fn from_configs(configs: [YamlConfig; 4]) -> Self {
         let [cfg, sharing, shared, shared_members] = &configs;
-        let mut groups = HashMap::new();
+        let mut groups = HashMap::default();
         let mut order = Vec::new();
         let mode = sharing
             .get_string("groups_sharing_mode", "")
@@ -180,7 +180,7 @@ impl Permissions {
                 }
             }
         }
-        let mut members = shared_members.get_string_dictionary("SharedMembers");
+        let mut members: HashMap<_, _> = shared_members.get_string_dictionary("SharedMembers").into_iter().collect();
         members.extend(cfg.get_string_dictionary("Members"));
         members.retain(|_, g| groups.contains_key(g));
         let flag = |key: &str, default| cfg.get_bool(key, default);

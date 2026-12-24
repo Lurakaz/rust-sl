@@ -2,6 +2,7 @@
 //! Anti-SCP-207 (CokeBase), SCP-1853 with its danger stacks, Poisoned and
 //! Severed Hands. Effect state lives in the PlayerEffectsController SyncList;
 //! Enabled/Disabled hooks run when the next update sees the intensity change.
+use crate::HashMap;
 use super::World;
 use crate::{
     damage::{translations, DamageHandler, Kind},
@@ -12,7 +13,6 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, rpc::function_hash, NetworkWriter};
-use std::collections::HashMap;
 
 /// PlayerEffectsController indices (player prefab 6898, holiday effects excluded).
 #[allow(dead_code)]

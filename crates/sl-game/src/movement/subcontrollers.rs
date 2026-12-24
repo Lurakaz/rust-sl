@@ -1,5 +1,6 @@
 //! SubcontrollerRpcMessage: the server side of the networked subcontrollers of
 //! character models (hurt, slash and pick up animations, vulpine traits).
+use crate::HashMap;
 use crate::{
     damage::DamageHandler,
     stats::StatId,
@@ -8,7 +9,7 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::{message_id, NetworkWriter};
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 const MESSAGE: &str =
     "PlayerRoles.FirstPersonControl.Thirdperson.Subcontrollers.SubcontrollerRpcHandler+SubcontrollerRpcMessage";

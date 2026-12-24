@@ -1,9 +1,9 @@
 //! SubroutineManagerModule: SubroutineMessage framing and validation in both
 //! directions, KeySyncSubroutine state and the AbilityCooldown family.
+use crate::HashMap;
 use crate::{roles::RoleTypeId as Role, state::PlayerId, World};
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkReader, NetworkWriter, Result, WireWrite};
-use std::collections::HashMap;
 
 pub const MESSAGE: &str = "PlayerRoles.Subroutines.SubroutineMessage";
 

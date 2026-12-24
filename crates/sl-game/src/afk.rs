@@ -1,7 +1,7 @@
 //! AFKManager: kicks players that never moved since their role changed.
+use crate::HashMap;
 use crate::{roles::RoleTypeId as Role, World};
 use sl_core::Server;
-use std::collections::HashMap;
 
 /// PlayerPermissions.AFKImmunity.
 const IMMUNITY: u64 = 1 << 22;

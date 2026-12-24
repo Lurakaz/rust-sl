@@ -41,6 +41,12 @@ impl World {
                 return true;
             }
         }
+        let bit = if command.starts_with('P') { 15 } else { 18 };
+        if player.is_none() && self.sender_permissions(None) & (1 << bit) == 0 {
+            let text = format!("{command}#You don't have permissions to execute this command.\nRequired permission: {}", crate::permissions::NAMES[bit]);
+            self.query_reply(false, text);
+            return true;
+        }
         self.round
             .events
             .push(RoundEvent::ReloadConfig { player, command });
@@ -64,6 +70,9 @@ impl World {
             sender
                 .channel
                 .reply(srv, sender.conn, success, &format!("{command}#{text}"));
+        }
+        if player.is_none() {
+            self.query_reloaded(success, &format!("{command}#{text}"));
         }
         text
     }
