@@ -3,14 +3,17 @@ use crate::HashMap;
 use super::{pickups::Info, template, ItemType, World};
 use crate::layout::{
     doors::{permissions::Requester, Policy},
-    geometry::{pose, Pose},
+    geometry::{pose, slot, Pose, Scene, INTERACTABLE},
     rigs::{Instance, Mover},
 };
-use rapier3d::prelude::{Point as Point3, Vector};
+use rapier3d::{
+    parry::bounding_volume::BoundingVolume,
+    prelude::{ColliderHandle, Point as Point3, Vector},
+};
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, rpc::function_hash, NetworkWriter};
-use sl_plugin::api::{self, Player};
+use sl_plugin::{api::{self, Player}, types::LockerKind};
 
 const DENIED_RPC: &str = "System.Void MapGeneration.Distributors.Locker::RpcPlayDenied(System.Byte,Interactables.Interobjects.DoorUtils.DoorPermissionFlags)";
 const DRAWER_MESSAGE: &str = "RelativePositioning.LockerWaypoint+LockerWaypointAssignMessage";
@@ -138,7 +141,7 @@ pub(crate) struct Locker {
     uses: Vec<i32>,
     /// InteractableColliders and their verification points.
     colliders: Vec<(u8, [f32; 3])>,
-    solids: Vec<rapier3d::prelude::ColliderHandle>,
+    solids: Vec<ColliderHandle>,
     opened: u16,
     denied: f32,
     drawer_cooldown: f32,
@@ -154,6 +157,8 @@ pub(crate) struct Lockers {
     by_net: HashMap<u32, usize>,
     /// ExperimentalWeaponLocker.GloballySpawned.
     globally: HashMap<i32, u32>,
+    /// The colliders that open something: the locker, the chamber and whether it is a keypad.
+    buttons: HashMap<ColliderHandle, (usize, usize, bool)>,
 }
 impl Lockers {
     pub(crate) fn contains(&self, net: u32) -> bool {
@@ -174,21 +179,51 @@ impl Lockers {
         let c = self.list.get(locker)?.chambers.get(chamber)?;
         Some((c.open, c.data.perms, c.content.iter().map(|c| c.0).collect()))
     }
+    pub(crate) fn sort(&self, locker: usize) -> Option<LockerKind> {
+        let l = self.list.get(locker)?;
+        Some(match l.kind {
+            Kind::MicroHid => LockerKind::MicroHid,
+            Kind::Experimental => LockerKind::ExperimentalWeapon,
+            Kind::Personnel => LockerKind::Personnel,
+            Kind::Locker if l.data.drawer.is_some() => LockerKind::Pedestal,
+            // Every prefab has its own number of chambers.
+            Kind::Locker => match l.chambers.len() {
+                1 => LockerKind::Scp127,
+                3 => LockerKind::WallCabinet,
+                5 | 7 => LockerKind::RifleRack,
+                10 => LockerKind::WeaponGrid,
+                _ => LockerKind::Standard,
+            },
+        })
+    }
+    /// LockerChamber.CanInteract. A chamber without an animator has no door.
+    pub(crate) fn chamber_ready(&self, locker: usize, chamber: usize) -> bool {
+        let chamber = self.list.get(locker).and_then(|l| l.chambers.get(chamber));
+        chamber.is_some_and(|c| c.data.rig.is_some() && c.cooldown <= 0.)
+    }
+    /// The locker and chamber a collider opens, and whether it is a keypad.
+    pub(crate) fn button(&self, collider: ColliderHandle) -> Option<(usize, usize, bool)> {
+        self.buttons.get(&collider).copied()
+    }
     /// The colliders of the locker instantiated at `position`.
-    pub(crate) fn solids(&mut self, position: [f32; 3], handles: Vec<rapier3d::prelude::ColliderHandle>) {
-        if let Some(locker) = self.list.iter_mut().rev().find(|l| l.position == position) {
-            locker.solids = handles;
+    pub(crate) fn solids(&mut self, position: [f32; 3], handles: Vec<ColliderHandle>, scene: &Scene) {
+        let Some(l) = self.list.iter().rposition(|l| l.position == position) else { return };
+        if self.list[l].data.drawer.is_some() {
+            // The keypad of a pedestal is its only collider on the Default layer.
+            let keypads = handles.iter().filter(|&&h| scene.flagged(h, INTERACTABLE) && scene.layer(h) == 0);
+            self.buttons.extend(keypads.map(|&h| (h, (l, 0, true))));
         }
+        self.list[l].solids = handles;
     }
     /// Registers an instantiated locker, or the netId it later spawns with.
     pub(crate) fn register(
         &mut self,
-        net: u32,
-        component: usize,
+        (net, component): (u32, usize),
         kind: &str,
         data: &'static Data,
         root: Pose,
         colliders: Vec<(u8, [f32; 3])>,
+        scene: &Scene,
     ) {
         let position = root.translation.vector.into();
         if let Some(l) = self.list.iter().position(|l| l.net == 0 && l.position == position) {
@@ -229,6 +264,12 @@ impl Lockers {
             .collect();
         if net != 0 {
             self.by_net.insert(net, self.list.len());
+        }
+        // Every chamber has its own animator, which moves the colliders of its door.
+        let l = self.list.len();
+        for (c, rig) in data.chambers.iter().enumerate().filter_map(|(c, d)| Some((c, d.rig?))) {
+            let doors = scene.rigged(&slot(rig, &root)).filter(|&h| scene.flagged(h, INTERACTABLE));
+            self.buttons.extend(doors.map(|h| (h, (l, c, false))));
         }
         self.list.push(Locker {
             net,
@@ -420,8 +461,7 @@ impl World {
         let ToSpawn { kind, created, ammo, .. } = item;
         let weight = template(kind)?.weight;
         let serial = self.inventory.next_serial();
-        // See create_map_pickup about the first serial.
-        self.inventory.guns.rekey(created, serial);
+        self.rename_map_gun(srv, created, serial);
         let flags = if locked { Info::LOCKED } else { 0 };
         let (position, rotation) = components(&at);
         let info = Info { kind, serial, weight, flags };
@@ -566,7 +606,7 @@ impl World {
         // A locker that is part of its room has no colliders of its own: the
         // collider around one of its verification points belongs to it.
         let own = |h, bounds: &rapier3d::prelude::Aabb| {
-            let bounds = rapier3d::parry::bounding_volume::BoundingVolume::loosened(bounds, 0.05);
+            let bounds = bounds.loosened(0.05);
             locker.solids.contains(&h)
                 || (locker.solids.is_empty()
                     && locker.colliders.iter().any(|&(_, p)| bounds.contains_local_point(&p.into())))
@@ -581,6 +621,25 @@ impl World {
         if self.inventory.lockers.chamber(l, c).is_some() {
             self.chamber_set_door(srv, l, c, open);
             self.refresh_opened(l);
+        }
+    }
+
+    /// Locker.RpcPlayDenied, with `flags` as the permissions of whoever tried.
+    fn play_locker_denied(&mut self, srv: &mut Server, l: usize, chamber: u8, flags: u16) -> bool {
+        let locker = &mut self.inventory.lockers.list[l];
+        if locker.denied > 0. {
+            return false;
+        }
+        locker.denied = DENIED_COOLDOWN;
+        let mut payload = vec![chamber];
+        payload.extend(flags.to_le_bytes());
+        srv.send_rpc(locker.net, locker.component as u8, function_hash(DENIED_RPC), &payload, RELIABLE, true);
+        true
+    }
+    pub(crate) fn deny_chamber(&mut self, srv: &mut Server, l: usize, c: usize) {
+        let known = self.inventory.lockers.list.get(l).is_some_and(|l| l.net != 0 && c < l.chambers.len());
+        if known {
+            self.play_locker_denied(srv, l, c as u8, 0);
         }
     }
 
@@ -633,15 +692,9 @@ impl World {
         let can_open = locker.kind != Kind::MicroHid && policy.check(flags);
         let event = ask!(self, srv, PlayerInteractingLocker { player: by, locker: handle, chamber, can_open });
         let Some(can_open) = event.map(|e| e.can_open) else { return };
-        let locker = &self.inventory.lockers.list[l];
         if !can_open {
-            if locker.denied <= 0. {
-                let (net, component) = (locker.net, locker.component);
-                let mut payload = vec![collider];
-                payload.extend(flags.to_le_bytes());
-                srv.send_rpc(net, component as u8, function_hash(DENIED_RPC), &payload, RELIABLE, true);
+            if self.play_locker_denied(srv, l, collider, flags) {
                 self.permission_used(srv, callback, false, &requester);
-                self.inventory.lockers.list[l].denied = DENIED_COOLDOWN;
             }
             tell!(self, srv, PlayerInteractedLocker { player: by, locker: handle, chamber, can_open });
             return;

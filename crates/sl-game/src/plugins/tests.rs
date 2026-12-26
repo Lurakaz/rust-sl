@@ -13,6 +13,7 @@ use std::{
 mod changes;
 mod commands;
 mod reach;
+mod target;
 
 type Rule = Box<dyn FnMut(&mut Vec<u8>)>;
 /// The number of an event and its data.

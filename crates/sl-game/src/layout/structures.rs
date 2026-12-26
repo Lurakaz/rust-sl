@@ -88,7 +88,6 @@ impl Settings {
                     walls: 0,
                     asset: template.asset,
                     template: &template.template,
-                    scale: [1.; 3],
                     position: world.translation.vector.into(),
                     rotation: [r.i, r.j, r.k, r.w],
                 },
@@ -133,7 +132,7 @@ impl World {
             for (component, part) in spawn.template.parts.iter().enumerate() {
                 if part.locker.is_some() {
                     self.register_locker(0, component, &spawn);
-                    self.inventory.lockers.solids(spawn.position, handles.clone());
+                    self.inventory.lockers.solids(spawn.position, handles.clone(), &self.layout.scene);
                 }
             }
             if !door.is_empty() {

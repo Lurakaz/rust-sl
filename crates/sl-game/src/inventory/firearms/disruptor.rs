@@ -75,6 +75,8 @@ impl Dropped {
     }
 }
 
+/// DisruptorHitregModule.BasePenetration.
+pub(super) const PENETRATION: f32 = 1.;
 fn beam_bullet(mode: u8, penetrations: i32, running: f32, inaccuracy: f32) -> Bullet<'static> {
     let (damage, falloff) = if mode == SINGLE { (800., 75.) } else { (250., 30.) };
     Bullet {
@@ -85,7 +87,7 @@ fn beam_bullet(mode: u8, penetrations: i32, running: f32, inaccuracy: f32) -> Bu
         weapon: ItemType::ParticleDisruptor as i8,
         ammo: -1,
         damage,
-        penetration: 1.,
+        penetration: PENETRATION,
         full: 25.,
         falloff,
         inaccuracy,

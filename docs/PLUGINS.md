@@ -142,6 +142,16 @@ Questions are answered at once. **Changes happen right after the handler returns
 `player.set_health(50.)` followed by `player.health()` still gives the old value. Handles of things
 that are gone are harmless: questions give an empty answer and changes do nothing.
 
+`map::target` tells what a ray hits first, which can be a player, a pickup, the button of a door or
+lift, or a locker:
+
+```rust
+let (eyes, look) = (player.eye_position(), player.look().direction());
+if let Some((Target::DoorButton(door), _)) = map::target(eyes, look, 5., Some(player)) {
+    player.hint(&format!("This door asks for {:?}", door.permissions()), 3.);
+}
+```
+
 The modules `server`, `round`, `map`, `warhead`, `decontamination`, `cassie`, `respawn`, `scp914`,
 `scp079`, `intercom` and `settings` cover the rest. Whatever has no function of its own can be done
 with a command, through `server::run_command`.

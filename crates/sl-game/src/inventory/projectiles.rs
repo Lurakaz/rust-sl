@@ -297,6 +297,11 @@ impl World {
         }
     }
 
+    /// Whether a fuse burns.
+    pub(crate) fn projectile_live(&self, net: u32) -> bool {
+        self.inventory.throwables.projectiles.get(&net).is_some_and(|live| live.target.is_some())
+    }
+
     /// Scp2176Projectile.ServerImmediatelyShatter.
     pub(crate) fn immediately_shatter(&mut self, srv: &mut Server, net: u32) {
         self.projectile_activate(srv, net);

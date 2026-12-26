@@ -436,7 +436,7 @@ def extract(dump, camera_only=False):
                                      "_cassieAnnouncement", "_cassieEngagedAnnouncement")]
         if name in ("Scp079Generator", "EmergencyGenerator", "WorkstationController", "Scp330Interobject"):
             part["colliders"] = interactables[file.name, b["pathId"]]
-        if name in ("WorkstationController", "RoomLightController", "TeslaGate"):
+        if name in ("WorkstationController", "RoomLightController", "TeslaGate", "PocketDimensionTeleport"):
             _, _, pos, rot, _ = relative(file.objects[b["pathId"]])
             part["pose"] = [pos, rot]
         if name == "RoomLightController":

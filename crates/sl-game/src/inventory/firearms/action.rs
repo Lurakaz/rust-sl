@@ -221,16 +221,24 @@ impl Ctx<'_> {
         }
     }
 
-    /// The bullet of HitscanHitregModuleBase.Fire. The buckshot of an enabled
-    /// attachment replaces the single bullet.
+    /// The enabled HitscanHitregModuleBase. The buckshot of an enabled attachment replaces
+    /// the single bullet.
+    fn hitscan(&self) -> Option<(&'static Hitscan, Option<&'static Buckshot>)> {
+        let code = self.gun().code;
+        let on = |a: &u8| code & (1 << a) != 0;
+        let buckshot = self.def.buckshot.as_ref().filter(|b| b.attachments.is_empty() || b.attachments.iter().any(on));
+        Some((buckshot.map(|b| &b.hit).or(self.def.hit.as_ref())?, buckshot))
+    }
+    /// HitscanHitregModuleBase.BasePenetration.
+    pub(super) fn base_penetration(&self) -> Option<f32> {
+        let (hit, _) = self.hitscan()?;
+        Some(self.scp127_stats().map_or(hit.penetration, |s| s[1]))
+    }
+    /// The bullet of HitscanHitregModuleBase.Fire.
     pub(super) fn bullet(&self, state: &Equipped, count: u8) -> Option<Bullet<'static>> {
-        let def = self.def;
-        let gun = self.gun();
-        let on = |a: &u8| gun.code & (1 << a) != 0;
-        let buckshot = def.buckshot.as_ref().filter(|b| b.attachments.is_empty() || b.attachments.iter().any(on));
-        let h = buckshot.map(|b| &b.hit).or(def.hit.as_ref())?;
-        let [damage, penetration, inaccuracy] =
-            self.scp127_stats().unwrap_or([h.damage, h.penetration, h.inaccuracy]);
+        let (def, gun) = (self.def, self.gun());
+        let (h, buckshot) = self.hitscan()?;
+        let [damage, _, inaccuracy] = self.scp127_stats().unwrap_or([h.damage, h.penetration, h.inaccuracy]);
         Some(Bullet {
             beam: None,
             buckshot: buckshot.map(|b| {
@@ -248,7 +256,7 @@ impl Ctx<'_> {
             weapon: gun.kind as i8,
             ammo: def.ammo() as i8,
             damage: damage * self.param(2),
-            penetration: penetration * self.param(3),
+            penetration: self.base_penetration()? * self.param(3),
             full: h.full,
             falloff: h.falloff,
             inaccuracy: inaccuracy * self.param(7) + self.inaccuracy(state),

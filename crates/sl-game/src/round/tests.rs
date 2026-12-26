@@ -446,10 +446,12 @@ async fn full_round_ends_shows_summary_and_fast_restarts() {
     let mut regular = NetworkWriter::new();
     RoundRestartMessage::regular().pack(&mut regular).unwrap();
     assert_eq!(restart[0], regular.as_slice());
-    assert!(f
-        .messages(conns[0], RELIABLE)
-        .iter()
-        .any(|m| m.as_slice() == NotReadyMessage::id().to_le_bytes()));
+    // The seed and the rest of the next round wait until the client has loaded the scene. It would
+    // forget them otherwise, because RoundRestartMessage comes on another channel.
+    let sent = f.messages(conns[0], RELIABLE);
+    assert_eq!(sent.last().unwrap().as_slice(), NotReadyMessage::id().to_le_bytes());
+    let seed = crate::facility::seed_message(f.world.seed.unwrap());
+    assert!(sent.iter().all(|m| m[..2] != seed.as_slice()[..2]));
     for (&conn, user) in conns.iter().zip(&users) {
         let c = f.srv.connection(conn).unwrap();
         assert!(!c.is_ready && c.identity.is_none());
@@ -466,7 +468,9 @@ async fn full_round_ends_shows_summary_and_fast_restarts() {
     // The reloaded client asks for its player again and the lobby counts it.
     for &conn in &conns {
         f.srv.set_client_ready(conn, &mut f.world);
+        assert_eq!(f.messages(conn, RELIABLE)[0], seed.as_slice());
         f.world.on_add_player(&mut f.srv, conn);
+        assert!(!f.messages(conn, RELIABLE).is_empty());
     }
     assert_eq!(f.world.sessions.len(), 2);
     f.update(1.);

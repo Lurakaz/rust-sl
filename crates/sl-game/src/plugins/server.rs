@@ -292,6 +292,9 @@ impl MapHost for Access<'_> {
     fn raycast(&mut self, from: Vec3, direction: Vec3, distance: f32) -> Option<RayHit> {
         raycast(&self.world.layout.scene, from, direction, distance)
     }
+    fn target(&mut self, from: Vec3, direction: Vec3, distance: f32, ignore: Option<Player>) -> Option<(Target, RayHit)> {
+        self.world.target(self.srv, from, direction, distance, ignore)
+    }
     fn spawn_point(&mut self, role: RoleTypeId) -> Option<(Vec3, f32)> {
         self.world.layout.spawn(role).map(|(position, point)| (position.into(), point.yaw))
     }
@@ -386,6 +389,9 @@ impl WarheadHost for Access<'_> {
     }
     fn set_unlocked(&mut self, unlocked: bool) {
         self.world.set_warhead_switch(true, unlocked);
+    }
+    fn cooldown(&mut self) -> f32 {
+        self.world.warhead_cooldown(self.srv.local_time())
     }
     fn shake(&mut self) {
         self.world.shake_warhead(self.srv);

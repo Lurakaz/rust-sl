@@ -58,7 +58,6 @@ impl Socket {
             asset: c.asset,
             template: &c.template,
             position: self.point,
-            scale: [1.; 3],
             rotation: self.rotation,
         }
     }

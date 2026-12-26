@@ -282,11 +282,8 @@ async fn live_effects_charge_and_shared_damage() {
     let before = r.pos();
     r.tick(0.02, [-0.2, 0.075, 0.], 2, false);
     let after = r.pos();
-    assert!(
-        (after[2] - before[2] - 0.37).abs() < 0.005,
-        "{before:?} {after:?}"
-    );
-    assert!((after[0] - before[0]).abs() < 0.005);
+    assert!((after[2] - before[2]).abs() < 0.005);
+    assert!((after[0] + 51. / 256.).abs() < 0.005);
     r.spawn(Role::ClassD, 0.);
     use crate::damage::{translations, DamageHandler};
     let handler = DamageHandler::universal(20., translations::UNKNOWN);
@@ -472,6 +469,38 @@ async fn long_frame_caps_motion_but_expires_the_override_cooldown() {
     assert!(r.tick(2.5, [0., 0., 3.], 2, false).is_empty());
     assert!((r.pos()[2] - 1.3).abs() < 0.001);
     assert_eq!(r.tick(0.01, [0., 0., 10.], 2, false).len(), 1);
+}
+
+#[tokio::test]
+async fn independent_reports_distinguish_wall_from_a_short_stall() {
+    for hz in [60, 144, 240] {
+        for (wall, hole, expected) in [(false, 15, 0), (false, 72, 1), (true, 0, 1)] {
+            let mut r = Replay::new().await;
+            r.spawn(Role::ClassD, 0.);
+            let dt = 1. / 60.;
+            for _ in 0..45 {
+                r.tick(dt, [0.; 3], 2, false);
+            }
+            // Independent running reports. +X hits Replay's server-only wall, +Z is clear.
+            let mut sample = 1;
+            let mut corrections = 0;
+            for tick in 1..=100 {
+                if tick > hole {
+                    while sample * 60 <= tick * hz {
+                        let x = sample as f32 * 5.4 / hz as f32;
+                        r.send(if wall { [x, 0., 0.] } else { [0., 0., x] }, 3, false);
+                        sample += 1;
+                    }
+                }
+                r.world.update_movement(&mut r.server, dt);
+                corrections += outgoing(&mut r.server, 1, OVERRIDE).len();
+                if corrections > 0 {
+                    break;
+                }
+            }
+            assert_eq!(corrections, expected, "hz={hz} wall={wall} hole={hole}");
+        }
+    }
 }
 
 /// A door that shuts on the server while its client is already through holds
@@ -704,4 +733,42 @@ async fn riding_every_lift_is_never_corrected() {
     }
     assert!(travelled >= 16, "{travelled} lifts changed floor");
     assert!(failures.is_empty(), "{} corrected:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Walks from the middle of the pocket dimension into each of its tunnels, the
+/// way somebody SCP-106 caught does.
+#[tokio::test]
+async fn every_tunnel_of_the_pocket_dimension_ends_in_a_way_out() {
+    const DT: f32 = 1. / 60.;
+    let mut l = crate::test_support::Lobby::new(1, sl_config::GameConfig { spawn_protect_enabled: false, ..Default::default() }).await;
+    l.world.generate_layout(&mut l.server, 1);
+    let id = l.players[0];
+    let origin = l.world.pocket_origin().unwrap();
+    let caught = l.world.door_position(0);
+    let ends: Vec<[f32; 3]> = l.world.pocket.teleports.iter().map(|t| t.position).collect();
+    assert_eq!(ends.len(), 8);
+    for (n, end) in ends.into_iter().enumerate() {
+        let flat = [end[0] - origin[0], end[2] - origin[2]];
+        let far = flat[0].hypot(flat[1]);
+        assert!((12. ..14.).contains(&far) && (0.5..1.).contains(&(end[1] - origin[1])), "{n}: {end:?} from {origin:?}");
+        let mut c = Client::spawn(&mut l, id, Role::ClassD, [caught[0], caught[1] + 1.1, caught[2]]);
+        for t in &mut l.world.pocket.teleports {
+            t.exit = true;
+        }
+        l.world.enable_pocket_corroding(id);
+        l.world.update_pocket(&mut l.server, 0.);
+        c.pos = l.server.identity(id).unwrap().position;
+        c.motor.override_position(l.world.layout.relative(c.pos, 0.).unwrap());
+        l.drain();
+        assert!(l.world.in_pocket(c.pos));
+        let escaped = (0..900).find(|&tick| {
+            c.update(&l, flat.map(|v| v / far), 2, false, DT);
+            let corrections = c.server_update(&mut l, tick as f32 * DT, DT);
+            assert_eq!(corrections, 0, "tunnel {n} tick {tick}: client {:?}", c.pos);
+            l.world.update_pocket(&mut l.server, DT);
+            !l.world.in_pocket(l.server.identity(id).unwrap().position)
+        });
+        assert!(escaped.is_some(), "tunnel {n} at {end:?}: the client got to {:?}", c.pos);
+        assert_eq!(l.world.current_role(id).unwrap().role, Role::ClassD);
+    }
 }

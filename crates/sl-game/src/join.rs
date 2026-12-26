@@ -1041,11 +1041,15 @@ impl Game for World {
             tell!(self, srv, PlayerJoined { player: Player(n) });
         }
     }
-    fn on_leaving(&mut self, srv: &mut Server, c: &sl_core::Connection, _: bool) {
+    fn on_leaving(&mut self, srv: &mut Server, c: &sl_core::Connection, disconnect_drop: bool) {
         if let Some(id) = c.identity {
             // Whoever never got past the login was not here for the plugins.
             if self.sessions.get(&id).is_some_and(|s| s.user.is_some()) {
                 tell!(self, srv, PlayerLeft { player: Player(id) });
+            }
+            if disconnect_drop && self.current_role(id).is_some_and(|r| r.role.team() != crate::roles::Team::Dead) {
+                use crate::damage::{translations, DamageHandler};
+                self.deal_damage(srv, id, DamageHandler::universal(-1., translations::UNKNOWN));
             }
             self.ff_left(c, id);
             self.settings_left(id);

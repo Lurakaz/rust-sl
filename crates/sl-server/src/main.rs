@@ -476,6 +476,14 @@ async fn main() {
         query.stop().await;
     }
     let _ = preauth_tx.send(preauth::PreauthMsg::SetDelayConnections(true));
+    if srv.connections().next().is_some() {
+        // Shutdown.InternalShutdown waits, too. RoundRestartMessage may still be queued for
+        // the next send, and then it needs time to arrive.
+        tokio::time::sleep(Duration::from_secs_f64(srv.send_interval())).await;
+        srv.begin_frame();
+        srv.late_update(&mut app);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
     srv.disconnect_all(&mut app);
     srv.late_update(&mut app);
     tokio::time::sleep(Duration::from_millis(100)).await;

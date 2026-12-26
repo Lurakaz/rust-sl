@@ -736,6 +736,10 @@ impl Scene {
             on_insert(handle);
         }
     }
+    /// The colliders under an Animator placed at `slot`.
+    pub(crate) fn rigged(&self, slot: &Slot) -> impl Iterator<Item = ColliderHandle> + '_ {
+        self.rigged.get(slot).into_iter().flatten().map(|part| part.handle)
+    }
     /// Moves the colliders under an Animator placed at `slot` to its pose.
     /// Queries see it after `settle`.
     pub(super) fn animate(&mut self, slot: &Slot, root: &Pose, posed: &Posed) {
@@ -1199,6 +1203,10 @@ impl Scene {
     pub(crate) fn flagged(&self, collider: ColliderHandle, flags: u128) -> bool {
         self.colliders[collider].user_data & flags != 0
     }
+    /// The Unity layer of a collider.
+    pub(crate) fn layer(&self, collider: ColliderHandle) -> usize {
+        (self.colliders[collider].user_data >> LAYER_SHIFT & 31) as usize
+    }
     /// The door views of the colliders with any of `flags` touching a shape.
     pub(crate) fn doors_touching(&self, at: &Pose, shape: &dyn Shape, flags: u128) -> Vec<(u32, usize)> {
         let mut found = Vec::new();
@@ -1465,6 +1473,17 @@ fn seed_one_wall_masks() {
             3, 3, 3, 3, 3, 2, 1, 1, 3, 3
         ]
     );
+}
+
+#[test]
+fn physx_takes_the_colliders_of_the_map() {
+    let refused = library().prefabs.iter().flat_map(|(key, records)| {
+        // The large ones take too long here.
+        let small = records.iter().filter(|r| r.shape.as_trimesh().is_none_or(|m| m.indices().len() < LARGE_MESH));
+        small.filter(|r| !sl_physics::prepare(&r.shape)).map(move |r| (key, r.flags, r.shape.compute_local_aabb().extents()))
+    });
+    let refused: Vec<_> = refused.collect();
+    assert!(refused.is_empty(), "{refused:?}");
 }
 
 #[test]

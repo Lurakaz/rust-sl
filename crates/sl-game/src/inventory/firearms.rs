@@ -635,6 +635,14 @@ impl World {
         Some(Ctx { world: self, srv, id, serial, def })
     }
 
+    /// How much armour the bullets of a firearm ignore, without its attachments.
+    pub(crate) fn firearm_penetration(&mut self, srv: &mut Server, id: u32, serial: u16, kind: ItemType) -> Option<f32> {
+        if kind == ItemType::ParticleDisruptor {
+            return Some(disruptor::PENETRATION);
+        }
+        self.firearm_ctx(srv, id, serial)?.base_penetration()
+    }
+
     /// Firearm.InitializeSubcomponents and OnAdded.
     pub(super) fn add_firearm(
         &mut self,
@@ -661,6 +669,12 @@ impl World {
         let mut c = Ctx { world: self, srv, id, serial, def };
         c.others(MODE, &[gun.single_shot.into()]);
         c.apply_code(def.validate(code));
+        // The attachments of a new instance start disabled, and enabling one lights it.
+        for (attachment, sync) in def.attachments_of(FLASHLIGHT) {
+            if c.gun().dark && c.gun().code & (1 << attachment) != 0 {
+                c.send_light(sync, true);
+            }
+        }
         c.added(reason);
     }
 
@@ -693,6 +707,22 @@ impl World {
         gun.fill(def);
         let gun = *gun;
         gun.code(self, srv);
+    }
+
+    /// SpawnPickup gives the pickup of a map gun another serial, which loses the state of
+    /// OnDistributed in the C#. Here it moves along, so that they keep their attachments and
+    /// ammunition. Only a flashlight stays off until somebody takes the gun: in the C# no map gun
+    /// has one, and it glares in the small chambers of a locker.
+    pub(super) fn rename_map_gun(&mut self, srv: &mut Server, from: u16, to: u16) {
+        self.inventory.guns.rekey(from, to);
+        let Some(gun) = self.inventory.guns.by_serial.get_mut(&to) else { return };
+        let Some(def) = definition(gun.kind) else { return };
+        gun.dark = def.attachments_of(FLASHLIGHT).any(|(a, _)| gun.code & (1 << a) != 0);
+        let gun = *gun;
+        gun.code(self, srv);
+        if gun.dark {
+            gun.send(self, srv, FLASHLIGHT, &[1]);
+        }
     }
 
     /// ModulesUtils.GetTotalStoredAmmo with the IPrimaryAmmoContainerModule type.

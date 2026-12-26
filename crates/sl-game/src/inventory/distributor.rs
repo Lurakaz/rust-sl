@@ -167,8 +167,6 @@ impl World {
         let created = self.inventory.next_serial();
         let firearm = t.firearm.is_some();
         if firearm {
-            // SpawnPickup gives the pickup another serial, which loses this state
-            // in the C#. It moves along here so map guns keep their attachments.
             self.distribute_firearm(srv, created, kind, blacklist);
         }
         let pending = Unspawned { kind, position, rotation, created: firearm.then_some(created) };
@@ -185,7 +183,7 @@ impl World {
         };
         let serial = self.inventory.next_serial();
         if let Some(created) = pending.created {
-            self.inventory.guns.rekey(created, serial);
+            self.rename_map_gun(srv, created, serial);
         }
         let info = Info { kind: pending.kind, serial, weight: t.weight, flags: 0 };
         // Nothing reads InitiallySpawnedItems.

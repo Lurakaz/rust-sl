@@ -355,6 +355,9 @@ objects! {
         get candies() -> Vec<Candy>;
         act set_candies(candies: Vec<Candy>);
         get keycard_permissions() -> DoorPermissions;
+        /// How much of the armour the bullets of a firearm ignore, from 0 to 1. Attachments do
+        /// not count.
+        get penetration() -> f32;
     }
 
     /// An item on the floor, in the air or in a locker.
@@ -374,6 +377,10 @@ objects! {
         act set_locked(locked: bool);
         /// Whether somebody is picking it up.
         get is_in_use() -> bool;
+        /// Whether it is a grenade or another projectile about to go off.
+        get is_live() -> bool;
+        /// Breaks SCP-244 or SCP-2176, as if it had fallen hard.
+        act shatter();
         /// The amount in an ammo box.
         get ammo() -> u16;
         act set_ammo(amount: u16);
@@ -394,6 +401,11 @@ objects! {
         get openness() -> f32;
         act set_open(open: bool);
         get locks() -> DoorLock;
+        /// Whether the game takes a press of its buttons right now: it has to be whole, and
+        /// done with its last movement. Locks and permissions do not count. Like in the game,
+        /// this stays true until the next frame when something moves the door. If two things can
+        /// happen in one frame, compare [`Door::openness`] with [`Door::is_open`] too.
+        get can_interact() -> bool;
         /// Adds a reason to be locked.
         act lock(reason: DoorLock);
         /// Lifts a reason to be locked. The door unlocks when none is left.
@@ -481,9 +493,14 @@ objects! {
         get exists() -> bool;
         get position() -> Vec3;
         get room() -> Option<Room>;
+        get kind() -> LockerKind;
         get chambers() -> u32;
         get is_open(chamber: u32) -> bool;
         act set_open(chamber: u32, open: bool);
+        /// Whether this chamber has a door, and it is done with its last movement.
+        get can_interact(chamber: u32) -> bool;
+        /// Plays the sound and the lights of a refused card.
+        act play_denied(chamber: u32);
         get permissions(chamber: u32) -> DoorPermissions;
         /// The pickups inside a chamber.
         get contents(chamber: u32) -> Vec<Pickup>;
@@ -612,6 +629,30 @@ pub struct RayHit {
     pub position: Vec3,
     pub normal: Vec3,
     pub distance: f32,
+}
+
+/// What [`map::target`] found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Target {
+    /// A wall, or something else that has no handle.
+    #[default]
+    Scenery,
+    Player(Player),
+    Pickup(Pickup),
+    Window(Window),
+    /// The door itself or its frame.
+    Door(Door),
+    /// A button or card reader of a door.
+    DoorButton(Door),
+    /// A panel in front of a lift or inside it.
+    ElevatorPanel(Elevator),
+    /// What opens a chamber of a locker: its door or, on pedestals, also the `keypad`.
+    Locker { locker: Locker, chamber: u32, keypad: bool },
+    /// The button on the surface.
+    WarheadStart,
+    /// The button in the warhead room.
+    WarheadStop,
 }
 
 /// A ban of the ban lists.
@@ -758,6 +799,9 @@ modules! {
         get room_at(position: Vec3) -> Option<Room>;
         /// The first wall, door or glass on the way.
         get raycast(from: Vec3, direction: Vec3, distance: f32) -> Option<RayHit>;
+        /// The first thing a bullet or a hand would touch on the way, and where. The ray goes
+        /// through `ignore`, which is usually the player whose eyes it starts from.
+        get target(from: Vec3, direction: Vec3, distance: f32, ignore: Option<Player>) -> Option<(Target, RayHit)>;
         /// A spot where a role spawns.
         get spawn_point(role: RoleTypeId) -> Option<(Vec3, f32)>;
         /// Turns off the lights of a zone, or of the whole facility.
@@ -798,6 +842,8 @@ modules! {
         /// Whether the button on the surface was unlocked with a card.
         get is_unlocked() -> bool;
         act set_unlocked(unlocked: bool);
+        /// The seconds until the countdown can start again, after it was stopped.
+        get cooldown() -> f32;
         act shake();
     }
 

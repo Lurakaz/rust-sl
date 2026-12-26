@@ -3,7 +3,11 @@ use super::{
     player::{finite, point},
     Access,
 };
-use crate::layout::doors::{damage, Kind};
+use crate::layout::{
+    doors::{damage, Kind},
+    geometry::{Scene, MOVEMENT},
+};
+use rapier3d::prelude::{Ray, Vector};
 use sl_plugin::{
     api::*,
     math::{Color, Quat, Vec3},
@@ -79,6 +83,9 @@ impl DoorHost for Access<'_> {
     }
     fn locks(&mut self, d: Door) -> DoorLock {
         self.at_door(d).map_or(DoorLock::NONE, |i| DoorLock(self.world.doors.list[i].vars.locks))
+    }
+    fn can_interact(&mut self, d: Door) -> bool {
+        self.at_door(d).is_some_and(|i| self.world.doors.allow_interacting(i))
     }
     fn lock(&mut self, d: Door, reason: DoorLock) {
         if let Some(i) = self.at_door(d) {
@@ -333,6 +340,9 @@ impl LockerHost for Access<'_> {
     fn room(&mut self, l: Locker) -> Option<Room> {
         self.room_of(self.world.inventory.lockers.position(l.0 as usize)?)
     }
+    fn kind(&mut self, l: Locker) -> LockerKind {
+        self.world.inventory.lockers.sort(l.0 as usize).unwrap_or_default()
+    }
     fn chambers(&mut self, l: Locker) -> u32 {
         self.world.inventory.lockers.chambers(l.0 as usize).unwrap_or(0) as u32
     }
@@ -341,6 +351,12 @@ impl LockerHost for Access<'_> {
     }
     fn set_open(&mut self, l: Locker, chamber: u32, open: bool) {
         self.world.open_chamber(self.srv, l.0 as usize, chamber as usize, open);
+    }
+    fn can_interact(&mut self, l: Locker, chamber: u32) -> bool {
+        self.world.inventory.lockers.chamber_ready(l.0 as usize, chamber as usize)
+    }
+    fn play_denied(&mut self, l: Locker, chamber: u32) {
+        self.world.deny_chamber(self.srv, l.0 as usize, chamber as usize);
     }
     fn permissions(&mut self, l: Locker, chamber: u32) -> DoorPermissions {
         let chamber = self.world.inventory.lockers.chamber(l.0 as usize, chamber as usize);
@@ -451,19 +467,23 @@ impl HazardHost for Access<'_> {
 }
 
 /// The first thing on the way that stops a player.
-pub(super) fn raycast(scene: &crate::layout::geometry::Scene, from: Vec3, direction: Vec3, distance: f32) -> Option<RayHit> {
-    use crate::layout::geometry::MOVEMENT;
+pub(super) fn raycast(scene: &Scene, from: Vec3, direction: Vec3, distance: f32) -> Option<RayHit> {
     let (from, distance) = (point(from), finite(distance).clamp(0., 10_000.));
-    let direction = rapier3d::prelude::Vector::from(point(direction)).try_normalize(1e-6)?;
+    let direction = Vector::from(point(direction)).try_normalize(1e-6)?;
     let hit = scene.raycast_hit(from, direction * distance, MOVEMENT)?;
+    let ray = Ray::new(from.into(), direction);
+    Some(ray_hit(&ray, hit.distance, normal_of(scene, &ray, &hit)))
+}
+/// The direction a collider faces where a ray hit it.
+pub(super) fn normal_of(scene: &Scene, ray: &Ray, hit: &sl_physics::Touch) -> Vector<f32> {
     let collider = &scene.colliders[hit.collider];
-    let ray = rapier3d::prelude::Ray::new(from.into(), direction);
-    let touch = collider.shape().cast_ray_and_get_normal(collider.position(), &ray, distance + 0.1, false);
-    let normal = touch.map_or(-direction, |t| t.normal);
-    let position = rapier3d::prelude::Vector::from(from) + direction * hit.distance;
-    Some(RayHit {
-        position: <[f32; 3]>::from(position).into(),
+    let touch = collider.shape().cast_ray_and_get_normal(collider.position(), ray, hit.distance + 0.1, false);
+    touch.map_or(-ray.dir, |t| t.normal)
+}
+pub(super) fn ray_hit(ray: &Ray, distance: f32, normal: Vector<f32>) -> RayHit {
+    RayHit {
+        position: <[f32; 3]>::from(ray.point_at(distance).coords).into(),
         normal: <[f32; 3]>::from(normal).into(),
-        distance: hit.distance,
-    })
+        distance,
+    }
 }

@@ -120,6 +120,21 @@ impl Body {
         }
     }
 
+    /// The nearest solid collider on a ray that starts outside of it: how far away it is, and
+    /// its normal.
+    pub(crate) fn raycast(&self, ray: &rapier3d::prelude::Ray, max: f32) -> Option<(f32, Vector<f32>)> {
+        let (parts, reach) = self.solids();
+        let offset = Point3::from(self.position) - ray.origin;
+        let nearest = offset.dot(&ray.dir).clamp(0., max);
+        if (offset - ray.dir * nearest).norm_squared() > reach * reach {
+            return None;
+        }
+        let at = Isometry3::from_parts(self.position.into(), self.rotation);
+        let hits = parts.iter().filter_map(|p| p.shape.cast_ray_and_get_normal(&(at * p.local), ray, max, true));
+        let hits = hits.map(|hit| (hit.time_of_impact, hit.normal)).filter(|hit| hit.0 > 0.);
+        hits.min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     pub(super) fn has_triggers(&self) -> bool {
         shapes().get(&self.collider_id).is_some_and(|p| !p.triggers.is_empty())
     }

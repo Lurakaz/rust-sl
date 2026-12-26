@@ -638,7 +638,9 @@ impl Server {
             { c.enqueue_count += 1; }
             let idx = channel_index(channel);
             // Mirror keys batchers by the raw channel id; the transport then clamps it.
-            c.batches[idx].get_or_insert_with(|| sl_mirror::Batcher::new(max_packet_size(CHANNELS[idx], mtu)))
+            let waits = c.reloaded.is_some() && idx == channel_index(RELIABLE);
+            let batcher = if waits { &mut c.reloaded } else { &mut c.batches[idx] };
+            batcher.get_or_insert_with(|| sl_mirror::Batcher::new(max_packet_size(CHANNELS[idx], mtu)))
         })
     }
 
@@ -949,6 +951,14 @@ impl Server {
     pub fn set_client_ready<E: EntityStore + ?Sized>(&mut self, conn: ConnId, store: &mut E) {
         let Some(c) = self.connections.get_mut(&conn) else { return };
         c.is_ready = true;
+        if let Some(reloaded) = c.reloaded.take() {
+            let idx = channel_index(RELIABLE);
+            if let Some(mut before) = c.batches[idx].replace(reloaded) {
+                while let Some(batch) = before.next_batch() {
+                    self.net.send(c.peer, idx as u8, CHANNELS[idx], batch);
+                }
+            }
+        }
         if c.identity.is_some() {
             self.spawn_observers_for_connection(conn, store);
         }
@@ -989,6 +999,18 @@ impl Server {
     pub fn set_all_clients_not_ready(&mut self) {
         for id in self.connection_ids() {
             self.set_client_not_ready(id);
+        }
+    }
+
+    /// Holds back the reliable messages to every client until it is ready again. The C# server
+    /// needs seconds to load a scene, so its clients always start first. Here the next scene is
+    /// there at once, and a client throws away what it hears of it before its own scene changes,
+    /// like the seed of the map.
+    pub fn await_scene_reload(&mut self) {
+        let idx = channel_index(RELIABLE);
+        let max = max_packet_size(CHANNELS[idx], self.cfg.mtu);
+        for c in self.connections.values_mut().filter(|c| !c.dummy && !c.disconnecting) {
+            c.reloaded.get_or_insert_with(|| sl_mirror::Batcher::new(max));
         }
     }
 

@@ -19,6 +19,7 @@ mod items;
 mod player;
 pub(crate) use player::{finite, fit, point};
 mod server;
+mod target;
 #[cfg(test)]
 pub(crate) mod tests;
 mod toys;

@@ -248,6 +248,11 @@ impl World {
     }
     /// Scp244ItemProcessor.HandleNone.
     pub(crate) fn scp244_ground(&mut self, net: u32) {
+        self.scp244_shatter(net);
+    }
+
+    /// The State a hard hit leaves.
+    pub(crate) fn scp244_shatter(&mut self, net: u32) {
         if !self.scp244_model_destroyed(net) {
             self.set_scp244_state(net, DESTROYED);
         }

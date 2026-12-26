@@ -59,6 +59,8 @@ pub(super) struct Prefab {
     ticks: Option<u32>,
     shrink: Option<crate::templates::Curve>,
 }
+/// Half the size no ElevatorPanel reaches.
+const PANEL: f32 = 0.5;
 /// TimeManager "Fixed Timestep".
 const FIXED_STEP: f32 = 0.02;
 fn sample(keys: &Curve, t: f32) -> f32 {
@@ -208,6 +210,12 @@ impl Chamber {
     /// The level it is at or on its way to.
     pub(crate) fn level(&self) -> usize {
         self.to
+    }
+    /// How many panels it has, inside and on its floors.
+    #[cfg(test)]
+    pub(crate) fn panel_points(&self) -> usize {
+        let outside: usize = self.stops.iter().map(|s| s.panels.len()).sum();
+        if self.prefab.arrival_level.is_none() { self.prefab.panels.len() + outside } else { 0 }
     }
     pub(crate) fn levels(&self) -> usize {
         self.stops.len()
@@ -415,6 +423,20 @@ impl Layout {
                 exterior: Exterior::new(spawn.room_pose, part.rig),
             });
         }
+    }
+    /// The lift whose ElevatorPanel a collider is.
+    pub(crate) fn panel_lift(&self, collider: ColliderHandle) -> Option<usize> {
+        let c = &self.scene.colliders[collider];
+        let half = c.shape().as_cuboid().map(|b| b.half_extents).filter(|half| half.max() < PANEL)?;
+        let holds = |p: Point<f32>| {
+            let local = c.position().inverse_transform_point(&p);
+            (0..3).all(|i| local[i].abs() <= half[i] + 0.02)
+        };
+        self.elevators.iter().position(|e| {
+            let inside = e.prefab.panels.iter().any(|&(_, _, p)| holds(e.pose * Point::from(p)));
+            let outside = e.stops.iter().any(|s| s.panels.iter().any(|&(_, p)| holds(p)));
+            e.prefab.arrival_level.is_none() && (inside || outside)
+        })
     }
     pub(crate) fn elevator(&self, id: u8) -> Option<&Chamber> {
         self.elevators.get(usize::from(id.checked_sub(1)?))

@@ -119,6 +119,10 @@ impl ItemHost for Access<'_> {
         let Some((_, kind)) = self.stored(item) else { return DoorPermissions::NONE };
         DoorPermissions(self.world.card_permissions(item.0 as u16, kind))
     }
+    fn penetration(&mut self, item: Item) -> f32 {
+        let Some((id, kind)) = self.stored(item) else { return 0. };
+        self.world.firearm_penetration(self.srv, id, item.0 as u16, kind).unwrap_or(0.)
+    }
 }
 
 impl PickupHost for Access<'_> {
@@ -165,6 +169,16 @@ impl PickupHost for Access<'_> {
     }
     fn is_in_use(&mut self, p: Pickup) -> bool {
         self.body(p).is_some_and(|b| b.info.flags & Info::IN_USE != 0)
+    }
+    fn is_live(&mut self, p: Pickup) -> bool {
+        self.world.projectile_live(p.0)
+    }
+    fn shatter(&mut self, p: Pickup) {
+        match PickupHost::kind(self, p) {
+            ItemType::SCP2176 => self.world.immediately_shatter(self.srv, p.0),
+            ItemType::SCP244a | ItemType::SCP244b => self.world.scp244_shatter(p.0),
+            _ => {}
+        }
     }
     fn ammo(&mut self, p: Pickup) -> u16 {
         match self.body(p).map(|b| b.extra) {

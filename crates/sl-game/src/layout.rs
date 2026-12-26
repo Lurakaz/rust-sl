@@ -179,8 +179,6 @@ struct Room {
     maximum: u32,
     weight: f32,
     adjacent: f32,
-    /// Root scale, which PocketWorld does not leave at one.
-    scale: Vec3,
 }
 #[derive(Deserialize)]
 struct Part {
@@ -458,17 +456,8 @@ struct Spawn {
     walls: u8,
     asset: u32,
     template: &'static Template,
-    /// Scale of the room the identity transform is local to.
-    scale: Vec3,
     position: Vec3,
     rotation: [f32; 4],
-}
-impl Spawn {
-    /// The world position of the identity.
-    fn world(&self) -> Vec3 {
-        let local = std::array::from_fn::<_, 3, _>(|i| self.scale[i] * self.position[i]);
-        (self.room_pose * rapier3d::prelude::Point::from(local)).coords.into()
-    }
 }
 impl Layout {
     #[cfg(test)]
@@ -601,7 +590,6 @@ impl Layout {
                     walls: 0,
                     asset: placed.first + index as u32,
                     template: t,
-                    scale: placed.room.scale,
                     position: t.local,
                     rotation: t.rotation,
                 });
@@ -1072,7 +1060,7 @@ impl World {
         let colliders = part.colliders.iter().map(|&(id, p)| (id, world(p))).collect();
         self.inventory
             .lockers
-            .register(net, component, &part.kind, data, spawn.room_pose, colliders);
+            .register((net, component), &part.kind, data, spawn.room_pose, colliders, &self.layout.scene);
     }
 
     fn spawn_layout_identity(&mut self, srv: &mut Server, registration: &mut Registration, spawn: &Spawn) -> u32 {
@@ -1142,9 +1130,8 @@ impl World {
                 }
                 "IntercomDisplay" => self.intercom.display = Some((net_id, component)),
                 "PocketDimensionTeleport" => {
-                    // The identity transform is local to the Pocket room.
                     self.pocket.teleports.push(crate::pocket::Teleport {
-                        position: spawn.world(),
+                        position: part.world(spawn),
                         exit: false,
                     });
                 }

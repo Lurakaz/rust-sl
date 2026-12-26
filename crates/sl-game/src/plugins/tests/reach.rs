@@ -5,7 +5,7 @@ use api_types::*;
 use sl_auth::bans::BanHandler;
 
 /// Tells the game who left, like the server does.
-struct Leaving<'a>(&'a mut World);
+struct Leaving<'a>(&'a mut World, bool);
 impl sl_core::EntityStore for Leaving<'_> {
     fn has_changes(&self, _: u32, _: usize) -> bool {
         false
@@ -21,7 +21,25 @@ impl sl_core::EntityStore for Leaving<'_> {
 }
 impl sl_core::App for Leaving<'_> {
     fn on_disconnected(&mut self, srv: &mut Server, conn: &mut sl_core::Connection) {
-        crate::Game::on_leaving(self.0, srv, conn, false);
+        crate::Game::on_leaving(self.0, srv, conn, self.1);
+    }
+}
+
+#[tokio::test]
+async fn whoever_leaves_drops_what_they_carry() {
+    for (drops, role, left) in [(true, Role::ClassD, 1), (false, Role::ClassD, 0), (true, Role::Spectator, 0)] {
+        let mut l = lobby(2).await;
+        let id = l.players[0];
+        l.set_role(id, role);
+        l.plugin(|| {
+            Player(id).clear_items();
+            Player(id).give_item(ItemType::KeycardO5);
+        });
+        let cards = |l: &mut Lobby| l.plugin(|| map::pickups().into_iter().filter(|p| p.kind() == ItemType::KeycardO5).count());
+        assert_eq!(cards(&mut l), 0);
+        l.server.on_transport_disconnected(0, &mut Leaving(&mut l.world, drops));
+        assert_eq!(cards(&mut l), left, "{drops} {role:?}");
+        l.players.remove(0);
     }
 }
 
@@ -43,7 +61,7 @@ async fn who_joins_and_who_leaves() {
     // The second player never got past the login.
     l.world.sessions.get_mut(&l.players[1]).unwrap().user = None;
     for peer in 0..2 {
-        l.server.on_transport_disconnected(peer, &mut Leaving(&mut l.world));
+        l.server.on_transport_disconnected(peer, &mut Leaving(&mut l.world, false));
     }
     let left: Vec<_> = spy.took::<PlayerLeft>().iter().map(|e| e.player).collect();
     assert_eq!(left, [Player(l.players[0])]);

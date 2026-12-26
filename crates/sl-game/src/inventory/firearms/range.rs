@@ -463,3 +463,22 @@ async fn every_firearm_can_be_inspected() {
         assert_eq!(r.sent(1, "SimpleInspectorModule"), [[0]], "{kind:?}");
     }
 }
+
+#[tokio::test]
+async fn the_flashlight_of_a_map_gun_is_off_until_somebody_takes_it() {
+    let kind = ItemType::GunE11SR;
+    let def = definition(kind).unwrap();
+    let light = def.attachments_of(FLASHLIGHT).next().unwrap();
+    let mut r = Range::new(kind, 0).await;
+    let guns = &mut r.l.world.inventory;
+    let (created, serial) = (guns.next_serial(), guns.next_serial());
+    r.l.world.distribute_firearm(&mut r.l.server, created, kind, None);
+    r.l.world.inventory.guns.by_serial.get_mut(&created).unwrap().code = def.validate(1 << light.0);
+    r.l.world.rename_map_gun(&mut r.l.server, created, serial);
+    r.serial = serial;
+    assert!(r.gun().dark && r.gun().mag > 1);
+    assert_eq!(r.sent(1, FLASHLIGHT), [[1]]);
+    r.l.world.server_add_item_reason(&mut r.l.server, r.b, kind, AddReason::PickedUp, serial).unwrap();
+    assert!(!r.gun().dark && r.gun().code & (1 << light.0) != 0);
+    assert_eq!(r.sent(1, FLASHLIGHT), [[0]]);
+}

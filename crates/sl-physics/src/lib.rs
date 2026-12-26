@@ -5,7 +5,7 @@ mod simulation;
 pub use simulation::{Impact, Joint, Material, Other, Part, Simulation, State, Surface};
 use physx_sys::*;
 use rapier3d::prelude::*;
-use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::{
     ptr::{null, null_mut},
     sync::{Mutex, OnceLock},
@@ -60,14 +60,16 @@ fn sdk() -> std::sync::MutexGuard<'static, Sdk> {
     .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Cooks the mesh of a shape several colliders share ahead of its first use.
-pub fn prepare(shape: &SharedShape) {
+/// Cooks the mesh of a shape several colliders share ahead of its first use. Returns whether
+/// PhysX takes the shape.
+pub fn prepare(shape: &SharedShape) -> bool {
     let mut sdk = sdk();
     unsafe {
         let native = sdk.convert(shape, &mut Isometry::identity());
         if !native.is_null() {
             PxShape_release_mut(native);
         }
+        !native.is_null()
     }
 }
 
@@ -140,6 +142,9 @@ pub struct Scene {
     controllers: HashMap<u64, Controller>,
     moves: u64,
     actors: HashMap<ColliderHandle, (*mut PxActor, Isometry<f32>)>,
+    /// Colliders with a shape that PhysX does not take, such as a mesh without area. As in
+    /// Unity, nothing is there.
+    refused: HashSet<ColliderHandle>,
     ray: *mut PxRaycastCallback,
     sweep: *mut PxSweepCallback,
     overlap: *mut PxOverlapCallback,
@@ -174,6 +179,7 @@ impl Default for Scene {
                 controllers: HashMap::default(),
                 moves: 0,
                 actors: HashMap::default(),
+                refused: HashSet::default(),
                 ray: checked(create_raycast_buffer()),
                 sweep: checked(create_sweep_buffer()),
                 overlap: checked(create_overlap_buffer()),
@@ -369,6 +375,7 @@ impl Sdk {
 
 impl Scene {
     pub fn evict(&mut self, h: ColliderHandle) {
+        self.refused.remove(&h);
         if let Some((actor, _)) = self.actors.remove(&h) {
             unsafe { PxActor_release_mut(actor) }
         }
@@ -382,7 +389,7 @@ impl Scene {
         true
     }
     pub fn insert(&mut self, h: ColliderHandle, c: &Collider, mask: u32) -> bool {
-        if self.actors.contains_key(&h) {
+        if self.actors.contains_key(&h) || self.refused.contains(&h) {
             return true;
         }
         let mut sdk = sdk();
@@ -390,7 +397,8 @@ impl Scene {
         unsafe {
             let shape = sdk.convert(c.shared_shape(), &mut at);
             if shape.is_null() {
-                return false;
+                self.refused.insert(h);
+                return true;
             }
             PxShape_setQueryFilterData_mut(shape, &filter(mask));
             if c.contact_skin() > 0. {
@@ -739,6 +747,12 @@ mod tests {
             let touched = scene.sphere_cast_all(above, 0.1, vector![0., -5., 0.], SOLID);
             assert_eq!(touched.iter().map(|t| t.collider).collect::<Vec<_>>(), [h]);
         }
+        // A mesh without area is nowhere, and does not get in the way of the others.
+        let line = SharedShape::trimesh(vec![point![-1., 0., 0.], point![0., 0., 0.], point![1., 0., 0.]], vec![[0, 1, 2]]);
+        assert!(!prepare(&line) && prepare(&mesh));
+        let h = set.insert(ColliderBuilder::new(line).translation(vector![0., 100., 0.]));
+        assert!(scene.insert(h, &set[h], SOLID) && scene.insert(h, &set[h], SOLID));
+        assert!(scene.sphere_cast(vector![0., 102., 0.], 0.3, vector![0., -4., 0.], SOLID).is_none());
         let shared = |shape: &SharedShape| sdk().meshes.contains_key(&std::sync::Arc::as_ptr(&shape.0).cast());
         assert!(shared(&hull) && shared(&mesh));
     }

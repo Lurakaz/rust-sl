@@ -39,6 +39,8 @@ pub struct Connection {
     #[cfg(feature = "test-support")]
     pub enqueue_count: usize,
     pub(crate) batches: [Option<Batcher>; crate::CHANNELS.len()],
+    /// The reliable messages of a scene that this client has yet to load.
+    pub(crate) reloaded: Option<Batcher>,
     /// Disconnect was requested; waiting for the transport event.
     pub(crate) disconnecting: bool,
 }
@@ -64,6 +66,7 @@ impl Connection {
             #[cfg(feature = "test-support")]
             enqueue_count: 0,
             batches: Default::default(),
+            reloaded: None,
             disconnecting: false,
         }
     }

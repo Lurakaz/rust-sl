@@ -11,7 +11,7 @@ use std::ffi::c_void;
 pub const ABI: u32 = 1;
 /// The events and calls. A server loads plugins made for its own major version and a minor
 /// version up to its own.
-pub const API_VERSION: (u16, u16) = (1, 0);
+pub const API_VERSION: (u16, u16) = (1, 1);
 /// The static every plugin library exports.
 pub const SYMBOL: &str = "RUSTSL_PLUGIN";
 

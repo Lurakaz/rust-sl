@@ -175,6 +175,10 @@ impl World {
         let info = self.warhead_state().filter(|_| !self.warhead.detonated)?.info;
         (info.start != 0.).then(|| info.remaining(now))
     }
+    /// The seconds until AlphaWarheadController.CooldownEndTime.
+    pub(crate) fn warhead_cooldown(&self, now: f64) -> f32 {
+        self.warhead_state().map_or(0., |s| (s.cooldown - now).max(0.) as f32)
+    }
     /// Moves the end of a running countdown.
     pub(crate) fn set_warhead_time(&mut self, srv: &Server, seconds: f32) {
         let Some(state) = self.warhead_state().filter(|s| s.info.start != 0.) else { return };
@@ -194,6 +198,12 @@ impl World {
         if let Some(p) = self.warhead_panel(surface).filter(|_| self.warhead_switch(surface) != enabled) {
             self.edit::<WarheadPanel>(p.net, p.component, 1).enabled = enabled;
         }
+    }
+    /// Which button of the warhead a collider belongs to: true for the one that stops the
+    /// countdown. `near` tells whether a verification point lies at the collider.
+    pub(crate) fn warhead_button(&self, near: impl Fn([f32; 3]) -> bool) -> Option<bool> {
+        let at = |panel: Option<Panel>, id: u8| panel.is_some_and(|p| p.points.iter().any(|&(i, point)| i == id && near(point)));
+        if at(self.warhead.surface, 0) { Some(false) } else { at(self.warhead.lever, 1).then_some(true) }
     }
     /// The shake of a detonation, without the achievements.
     pub(crate) fn shake_warhead(&self, srv: &mut Server) {

@@ -251,12 +251,8 @@ impl Motor {
             return None;
         }
         let before = *pos;
-        let mut destination = if locked { before } else { target };
-        let charging = self.role == Role::Scp096 && self.modifiers.scp096 == Scp096State::Charging;
-        if charging && !locked {
-            let (sin, cos) = self.yaw(layout).to_radians().sin_cos();
-            destination = [pos[0] + sin, pos[1], pos[2] + cos];
-        }
+        // Scp096Motor only replaces DesiredMove on the local client.
+        let destination = if locked { before } else { target };
         let rejected = self.step(&layout.scene, pos, destination, dt);
 
         // DesiredMove validates before Move, so a correction during a fall
@@ -273,6 +269,7 @@ impl Motor {
         };
         if let Some(reason) = reason {
             tracing::debug!(target: "fpc", id, reason, ?before, ?target, waypoint = self.reported.waypoint,
+                room = ?layout.room_at(before).map(|i| layout.room_name(i)), after = ?*pos, dt,
                 cooldown = self.correction, "position rejected");
             if locked || self.correction < 0. {
                 let point = layout.relative(before, self.yaw(layout))?;
@@ -402,7 +399,13 @@ impl Motor {
         if self.state != 0 {
             self.speed_state = self.state;
         }
+        // Scp939Motor changes the impulse in UpdateGrounded, after DesiredMove.
         let jump_speed = self.jump_speed();
+        let module_jump = if self.role == Role::Scp939 {
+            self.settings.speeds[4]
+        } else {
+            jump_speed
+        };
         let delta = Vector::from(target) - Vector::from(*pos);
         let distance = delta.x.hypot(delta.z);
         let mut motion = Vector::zeros();
@@ -410,7 +413,7 @@ impl Motor {
             None
         } else if distance - 0.5 >= speed {
             Some("horizontal_limit")
-        } else if delta.y.abs() >= jump_speed.max(self.vertical.abs()) {
+        } else if delta.y.abs() >= module_jump.max(self.vertical.abs()) {
             Some("vertical_limit")
         } else {
             None
@@ -486,7 +489,7 @@ impl Motor {
             self.scratch.restore_colliders();
             return rejected;
         }
-        let extra = (delta.y * 1.6).clamp(0., 0.35 * jump_speed);
+        let extra = (delta.y * 1.6).clamp(0., 0.35 * module_jump);
         let max_step = (step + extra).min(standing);
         let walkable = slope.to_radians().cos();
         // PhysX sweeps the full controller plus its skin. The transform stays
@@ -612,6 +615,14 @@ mod tests {
         }
         scene.queries.update(&scene.colliders);
         scene
+    }
+    #[test]
+    fn cloud_does_not_reduce_the_position_limit() {
+        let mut m = Motor::new(settings(Role::Scp939).unwrap(), Role::Scp939, SpawnPoint::default());
+        m.speeds[4] = 0.;
+        m.grounded = false;
+        let mut pos = [0.; 3];
+        assert_eq!(m.step(&Scene::default(), &mut pos, [0.06, 0., 0.], 1. / 60.), None);
     }
     #[test]
     fn lock_grace_and_recent_noclip() {

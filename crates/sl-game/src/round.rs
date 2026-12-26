@@ -809,6 +809,7 @@ impl World {
         srv.send_to_all(&RoundRestartMessage::regular(), 4, false);
         // ServerRoundRestartOperation: everyone not ready, the facility scene reloads.
         srv.set_all_clients_not_ready();
+        srv.await_scene_reload();
         srv.unload_scene(self);
         self.reset_round();
         // FinishLoadScene spawns the scene objects; the host player is added again.

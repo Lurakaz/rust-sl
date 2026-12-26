@@ -286,6 +286,22 @@ names!(DoorKind {
     NonInteractable,
     Dummy,
 });
+names!(LockerKind {
+    /// The tall lockers with two doors.
+    #[default] Standard,
+    /// The big ones with ten chambers for weapons and ammunition.
+    WeaponGrid,
+    /// The narrow ones in armouries, with one door in front of everything.
+    RifleRack,
+    /// The small ones on walls, with medical items.
+    WallCabinet,
+    /// The glass cases of SCP items.
+    Pedestal,
+    MicroHid,
+    ExperimentalWeapon,
+    Scp127,
+    Personnel,
+});
 names!(
     /// The settings of SCP-914.
     KnobSetting { Rough, Coarse, #[default] OneToOne, Fine, VeryFine }

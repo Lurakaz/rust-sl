@@ -1113,6 +1113,65 @@ mod tests {
         l.world.server_select_item(&mut l.server, id, serial);
         serial
     }
+    /// A Class-D right in front of a Scientist, from all sides, standing and running.
+    #[tokio::test]
+    async fn shots_from_close_up_land() {
+        use crate::{movement::ballistics::Bullet, stats::StatId};
+        let config = sl_config::GameConfig { spawn_protect_enabled: false, ..Default::default() };
+        let mut l = Lobby::new(2, config).await;
+        let (a, b) = (l.players[0], l.players[1]);
+        l.set_role(a, Role::Scientist);
+        l.set_role(b, Role::ClassD);
+        hold(&mut l, a, ItemType::GunCOM15);
+        let eyes = l.world.camera_pose(&l.server, a).unwrap().0;
+        let (mut shots, mut missed) = (0, Vec::new());
+        for turn in 0..12 {
+            for speed in [0., 2.8, 5.4] {
+                for facing in [0., 90., 180., 270.] {
+                    let toward = heading(turn as f32 * 30.) * Vector::z();
+                    l.look_along(b, eyes + toward * 2., heading(turn as f32 * 30. + facing) * Vector::z());
+                    walk(&mut l, b, speed);
+                    run(&mut l, b, 0.4);
+                    for distance in [0.3, 0.5, 0.7, 0.9, 1.2, 2.] {
+                        l.look_along(a, eyes, toward);
+                        l.look_along(b, eyes + toward * distance, heading(turn as f32 * 30. + facing) * Vector::z());
+                        // The head, the chest and the hips.
+                        for below in [0., 0.45, 0.8] {
+                            let rotation = Rotation::face_towards(&(toward * distance - Vector::y() * below), &Vector::y());
+                            let mut shot = l.world.current_shot(&l.server, a).unwrap();
+                            shot.rotation = l.world.layout.anchor_rotation(shot.owner.waypoint).inverse() * rotation;
+                            let bullet = Bullet {
+                                beam: None, buckshot: None, impact: None, reason: None, weapon: 0, ammo: 0, damage: 1.,
+                                penetration: 1., full: 50., falloff: 10., inaccuracy: 0., running: 0., count: 1, barrels: &[],
+                            };
+                            let before = l.world.stats(b).unwrap().cur(StatId::Health);
+                            l.world.hitscan(&mut l.server, a, &shot, bullet);
+                            let after = l.world.stats(b).unwrap().cur(StatId::Health);
+                            shots += 1;
+                            if after >= before {
+                                missed.push((distance, below, speed, facing, turn * 30));
+                            }
+                            if after < 50. {
+                                l.set_role(b, Role::ClassD);
+                                walk(&mut l, b, speed);
+                                run(&mut l, b, 0.4);
+                                l.look_along(b, eyes + toward * distance, heading(turn as f32 * 30. + facing) * Vector::z());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for distance in [0.3, 0.5, 0.7, 0.9, 1.2, 2.] {
+            for below in [0., 0.45, 0.8] {
+                let n = missed.iter().filter(|m| (m.0, m.1) == (distance, below)).count();
+                println!("close up: {distance} m away, {below} m below the eyes: {n} of {} missed", shots / 18);
+            }
+        }
+        println!("close up: {:?}", &missed[..missed.len().min(40)]);
+        assert!(missed.iter().all(|m| m.0 < 0.9), "{} of {shots}", missed.len());
+    }
+
     // Hitbox indices of the human models.
     const HEAD: usize = 4;
     const LEFT_FOREARM: usize = 6;

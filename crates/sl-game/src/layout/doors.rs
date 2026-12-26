@@ -1002,11 +1002,13 @@ impl World {
     /// The KeycardButton.Target door of a collider a card flew into. Buttons
     /// outside the door's own colliders are found by their verification point.
     pub(crate) fn card_button_door(&self, collider: rapier3d::prelude::ColliderHandle) -> Option<usize> {
+        let reader = self.layout.scene.flagged(collider, super::geometry::CARD_BUTTON);
+        reader.then(|| self.button_door(collider)).flatten()
+    }
+    /// The BasicDoorButton.Target door of a collider on the layer of buttons.
+    pub(crate) fn button_door(&self, collider: rapier3d::prelude::ColliderHandle) -> Option<usize> {
         use rapier3d::parry::bounding_volume::BoundingVolume;
         let scene = &self.layout.scene;
-        if !scene.flagged(collider, super::geometry::CARD_BUTTON) {
-            return None;
-        }
         self.door_of(collider).or_else(|| {
             let bounds = scene.colliders[collider].compute_aabb().loosened(0.05);
             let owns = |d: &Door| d.colliders.iter().any(|(_, p)| bounds.contains_local_point(p));
@@ -1016,8 +1018,12 @@ impl World {
     }
     /// The InteractableCollider.Target door of a raycast hit.
     pub(crate) fn door_of(&self, collider: rapier3d::prelude::ColliderHandle) -> Option<usize> {
-        let scene = &self.layout.scene;
-        let (net, component) = scene.door_view(collider).filter(|_| scene.flagged(collider, super::geometry::INTERACTABLE))?;
+        let interactable = self.layout.scene.flagged(collider, super::geometry::INTERACTABLE);
+        interactable.then(|| self.door_with(collider)).flatten()
+    }
+    /// The door a collider is part of.
+    pub(crate) fn door_with(&self, collider: rapier3d::prelude::ColliderHandle) -> Option<usize> {
+        let (net, component) = self.layout.scene.door_view(collider)?;
         self.interactable_target(net, component)
     }
 
