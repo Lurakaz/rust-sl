@@ -8,6 +8,7 @@ use crate::{
     layout::doors::lock,
     roles::Team,
 };
+use sl_plugin::api::Player;
 
 const TIER: &str = "Scp079TierManager";
 /// Scp079TierManager.AbsoluteThresholds: `_levelupThresholds` [100, 170, 250, 500] accumulated.
@@ -123,9 +124,27 @@ impl World {
             "setlevel" => ABSOLUTE_THRESHOLDS[(value - 2).clamp(0, 3) as usize],
             _ => value.max(0) as u32,
         };
-        self.computers.get_mut(&id).unwrap().xp = total;
-        self.server_send_rpc(srv, id, TIER, Recipients::Ready, |w| w.write_u16(total as u16));
+        self.set_exp(srv, id, total, |world, srv, total| {
+            world.server_send_rpc(srv, id, TIER, Recipients::Ready, |w| w.write_u16(total));
+        });
         true
+    }
+
+    /// Scp079TierManager.TotalExp and AccessTier. A level plugins refuse stays just out of reach.
+    /// `send` gets the new total, which is an int written as a ushort.
+    fn set_exp(&mut self, srv: &mut Server, id: u32, mut total: u32, send: impl FnOnce(&Self, &mut Server, u16)) {
+        let level = |xp: u32| ABSOLUTE_THRESHOLDS.partition_point(|&n| n <= xp);
+        let player = Player(id);
+        let pc = &self.computers[&id];
+        let (old, tier) = (pc.tier(), level(total) as u32 + 1);
+        if level(total) > old && !allowed!(self, srv, Scp079LevelingUp { player, tier }) {
+            total = ABSOLUTE_THRESHOLDS[old] - 1;
+        }
+        self.computers.get_mut(&id).unwrap().xp = total;
+        send(self, srv, total as u16);
+        if level(total) > old {
+            tell!(self, srv, Scp079LeveledUp { player, tier });
+        }
     }
 
     /// Scp079RewardManager.MarkRoom.
@@ -155,21 +174,24 @@ impl World {
     /// Scp079RewardManager.GrantExp through Scp079TierManager.ServerGrantExperience.
     /// The queued notification and the new total go to everyone (ServerSendRpc(toAll)).
     pub(crate) fn grant_exp(&mut self, srv: &mut Server, id: u32, amount: u16, reason: u8, subject: Role) {
-        let Some(pc) = self.computers.get_mut(&id) else {
-            return;
-        };
-        if amount == 0 {
+        if amount == 0 || !self.computers.contains_key(&id) {
             return;
         }
-        // TotalExp is an int written as a ushort.
-        pc.xp = pc.xp.saturating_add(u32::from(amount));
-        let total = pc.xp as u16;
-        self.server_send_rpc(srv, id, TIER, Recipients::Ready, |w| {
-            w.write_u16(total);
-            w.write_u16(amount);
-            w.write_u8(reason);
-            w.write_i8(subject as i8)
+        let player = Player(id);
+        let Some(asked) = ask!(self, srv, Scp079GainingExperience { player, amount: amount.into() }) else {
+            return;
+        };
+        let amount = u16::try_from(asked.amount).unwrap_or(u16::MAX);
+        let total = self.computers[&id].xp.saturating_add(amount.into());
+        self.set_exp(srv, id, total, |world, srv, total| {
+            world.server_send_rpc(srv, id, TIER, Recipients::Ready, |w| {
+                w.write_u16(total);
+                w.write_u16(amount);
+                w.write_u8(reason);
+                w.write_i8(subject as i8)
+            });
         });
+        tell!(self, srv, Scp079GainedExperience { player, amount: amount.into() });
     }
 
     /// TerminationRewards.OnHumanTerminated for every active instance.

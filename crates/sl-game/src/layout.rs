@@ -439,7 +439,7 @@ pub(crate) struct Layout {
     room_coords: HashMap<[i32; 3], usize>,
     links: Vec<Link>,
     rooms: Vec<Placed>,
-    elevators: Vec<elevators::Chamber>,
+    pub(crate) elevators: Vec<elevators::Chamber>,
     waypoints: Vec<Vec3>,
     stream: Vec<Spawn>,
     pub(crate) scene: geometry::Scene,
@@ -864,6 +864,11 @@ impl Layout {
     /// RoomIdentifier.Zone.
     pub(crate) fn zone_of(&self, index: usize) -> u8 {
         self.rooms[index].zone
+    }
+    /// The RoomShape of a placed room and where it faces.
+    pub(crate) fn room_shape(&self, index: usize) -> (u8, f32) {
+        let r = &self.rooms[index];
+        (r.room.shape, r.yaw)
     }
     pub(crate) fn room_info(&self, index: usize) -> (u8, Vec3) {
         let r = &self.rooms[index];

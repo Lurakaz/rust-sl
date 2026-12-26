@@ -115,7 +115,28 @@ fn message(hint: Hint) -> NetworkWriter {
     w
 }
 
+/// A TextHint, whose text goes through string.Format with its parameters.
+fn text_message(text: &str, seconds: f32) -> NetworkWriter {
+    let mut w = NetworkWriter::new();
+    w.write_u16(message_id(MESSAGE));
+    w.write_u8(1);
+    w.write_f32(seconds);
+    w.write_i32(0);
+    // One empty StringHintParameter: without any the client skips the formatting.
+    w.write_i32(1);
+    w.write_u8(0);
+    let _ = w.write_string(Some(""));
+    let _ = w.write_string(Some(&text.replace('{', "{{").replace('}', "}}")));
+    w
+}
+
 impl World {
+    /// Shows a text in the lower half of a player's screen.
+    pub(crate) fn show_text(&self, srv: &mut Server, id: u32, text: &str, seconds: f32) {
+        if let Some(s) = self.sessions.get(&id) {
+            srv.send_bytes(s.conn, text_message(text, seconds).as_slice(), RELIABLE);
+        }
+    }
     /// HintDisplay.Show.
     pub(crate) fn show_hint(&self, srv: &mut Server, id: u32, hint: Hint) {
         // HintDisplay.SuppressedReceivers, while the kept items are collected.
@@ -131,6 +152,15 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_keep_their_braces() {
+        let bytes = text_message("{0} a", 3.);
+        let bytes = &bytes.as_slice()[2..];
+        assert_eq!(bytes[..5], [1, 0, 0, 0x40, 0x40]);
+        assert_eq!(bytes[5..14], [0, 0, 0, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(bytes[14..], [1, 0, 8, 0, b'{', b'{', b'0', b'}', b'}', b' ', b'a']);
+    }
 
     #[test]
     fn hints_carry_effects_parameters_and_translation() {

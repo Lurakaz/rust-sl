@@ -166,9 +166,12 @@ impl World {
         let Some(session) = self.sessions.get(&id).filter(|s| !s.dummy) else {
             return Err("This command is not available for the host!".into());
         };
+        Ok(format!("{label}: {}ms", self.ping(srv, session.conn)))
+    }
+    pub(crate) fn ping(&self, srv: &Server, conn: sl_core::ConnId) -> u32 {
         // LiteNetPeer.Ping is half of the round trip.
-        let rtt = srv.connection(session.conn).map_or(0., |c| c.rtt.value);
-        Ok(format!("{label}: {}ms", (rtt * 500.) as i32 * 2))
+        let rtt = srv.connection(conn).map_or(0., |c| c.rtt.value);
+        (rtt * 500.) as u32 * 2
     }
 
     /// PermCommand.

@@ -235,6 +235,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -454,6 +463,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
 name = "ena"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -476,6 +497,16 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "example"
+version = "1.0.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "sl-plugin",
+ "sl-plugins",
 ]
 
 [[package]]
@@ -637,6 +668,12 @@ dependencies = [
  "equivalent",
  "foldhash",
 ]
+
+[[package]]
+name = "hashbrown"
+version = "0.17.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "heapless"
@@ -894,6 +931,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "indexmap"
+version = "2.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
+dependencies = [
+ "equivalent",
+ "hashbrown 0.17.2",
+]
+
+[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -946,6 +993,16 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
 
 [[package]]
 name = "libm"
@@ -1311,6 +1368,18 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+]
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]
@@ -1754,6 +1823,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_spanned"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1837,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "sl-auth"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -1857,14 +1935,14 @@ dependencies = [
 
 [[package]]
 name = "sl-config"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "sl-core"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "sl-mirror",
  "sl-netlib",
@@ -1874,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "sl-game"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "aes-gcm",
  "allocation-counter",
@@ -1884,6 +1962,7 @@ dependencies = [
  "icu_properties",
  "p384",
  "pbkdf2",
+ "postcard",
  "rand 0.8.8",
  "rapier3d",
  "regex",
@@ -1898,6 +1977,7 @@ dependencies = [
  "sl-mirror",
  "sl-netlib",
  "sl-physics",
+ "sl-plugin",
  "time",
  "tokio",
  "tracing",
@@ -1906,11 +1986,11 @@ dependencies = [
 
 [[package]]
 name = "sl-mirror"
-version = "1.2.1"
+version = "1.3.0"
 
 [[package]]
 name = "sl-netlib"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "rand 0.8.8",
  "socket2 0.5.10",
@@ -1922,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "sl-overseer"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "chrono",
  "windows-sys 0.59.0",
@@ -1930,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "sl-physics"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "physx-sys",
  "rapier3d",
@@ -1938,8 +2018,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "sl-plugin"
+version = "1.3.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "sl-plugins"
+version = "1.3.0"
+dependencies = [
+ "libloading",
+ "postcard",
+ "serde",
+ "sl-plugin",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "sl-server"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1956,6 +2057,7 @@ dependencies = [
  "sl-game",
  "sl-mirror",
  "sl-netlib",
+ "sl-plugins",
  "socket2 0.5.10",
  "tokio",
  "tracing",
@@ -2205,6 +2307,45 @@ dependencies = [
  "rustls",
  "tokio",
 ]
+
+[[package]]
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+dependencies = [
+ "indexmap",
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+dependencies = [
+ "winnow",
+]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tower"
@@ -2677,6 +2818,12 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "writeable"

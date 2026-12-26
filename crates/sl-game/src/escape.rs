@@ -5,6 +5,7 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::{api::Player, types::EscapeScenario};
 
 const MESSAGE: &str = "Escape+EscapeMessage";
 /// DefaultEscapeZone: center and half size.
@@ -40,8 +41,13 @@ impl World {
             {
                 continue;
             }
-            let role = self.current_role(id).map_or(Role::None, |r| r.role);
-            let Some((scenario, role)) = scenario(role, disarmed) else {
+            let old = self.current_role(id).map_or(Role::None, |r| r.role);
+            let Some((scenario, role)) = scenario(old, disarmed) else {
+                continue;
+            };
+            let kind = EscapeScenario::from_index(scenario.into()).unwrap_or_default();
+            let player = Player(id);
+            let Some(asked) = ask!(self, srv, PlayerEscaping { player, old, role, scenario: kind }) else {
                 continue;
             };
             if let Some(s) = self.sessions.get(&id) {
@@ -54,11 +60,12 @@ impl World {
             // Escape.OnServerPlayerEscape.
             self.achievements_escaped(srv, id);
             let role = PlayerRoleManager {
-                role,
+                role: asked.role,
                 reason: RoleChangeReason::Escaped,
                 ..Default::default()
             };
             self.server_set_role(srv, id, role);
+            tell!(self, srv, PlayerEscaped { player, old, role: asked.role, scenario: kind });
         }
     }
 }

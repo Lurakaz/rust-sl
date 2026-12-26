@@ -3,9 +3,24 @@ use crate::idle::IdleMode;
 use parking_lot::{Mutex, RwLock};
 use sl_auth::bans::{BanHandler, BanType};
 use sl_auth::preauth::{BanDetails, PreauthEvent, PreauthHooks, PluginVerdict, SharedPreauth};
+use sl_auth::rejection::RejectionReason;
+use sl_netlib::data::NetDataWriter;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+/// How long the game may take to answer for its plugins.
+const PLUGIN_ANSWER: Duration = Duration::from_secs(5);
+
+/// Somebody who may join unless a plugin objects.
+pub struct Applicant {
+    pub user_id: String,
+    pub ip: String,
+    pub country: String,
+    /// Gets the reason if a plugin objects.
+    pub answer: mpsc::Sender<Result<(), String>>,
+}
 
 pub struct Shared {
     pub idle: Mutex<IdleMode>,
@@ -20,6 +35,9 @@ pub struct Shared {
     /// `NetworkServer.active`.
     pub server_active: AtomicBool,
     pub preauth: Arc<SharedPreauth>,
+    /// Whether a plugin wants a say in who joins.
+    pub plugins_ask: AtomicBool,
+    pub applicants: Mutex<Vec<Applicant>>,
     /// ServerLogs lines of the transport, and whether each is an AuthRateLimit.
     pub network_logs: Mutex<Vec<(String, bool)>>,
     pub bans: std::sync::OnceLock<BanHandler>,
@@ -47,6 +65,8 @@ impl Shared {
             ip: RwLock::default(),
             server_active: AtomicBool::new(false),
             preauth: Arc::new(SharedPreauth::default()),
+            plugins_ask: AtomicBool::new(false),
+            applicants: Default::default(),
             network_logs: Default::default(),
             bans: Default::default(),
             mutes: RwLock::default(),
@@ -98,6 +118,24 @@ impl sl_game::Moderation for Shared {
             self.mutes.read().contains(id)
         }
     }
+    fn reserved_slot(&self, user: &str) -> bool {
+        self.reserved_slots.read().contains(user.trim())
+    }
+    fn whitelisted(&self, user: &str) -> bool {
+        self.whitelist.read().contains(user.trim())
+    }
+}
+
+/// RejectionReason.Custom with its text, cut to what a packet can hold.
+fn custom_rejection(reason: &str) -> Vec<u8> {
+    let mut end = reason.len().min(400);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = NetDataWriter::new();
+    out.put_u8(RejectionReason::Custom as u8);
+    out.put_str(&reason[..end]);
+    out.into_inner()
 }
 
 /// Preauth hooks backed by [`Shared`].
@@ -142,8 +180,22 @@ impl PreauthHooks for Hooks {
         self.0.network_logs.lock().push((entry.0.into(), entry.1));
     }
     fn on_preauthenticating(&self, e: &PreauthEvent) -> PluginVerdict {
-        // PlayerEvents.OnPreAuthenticating is for plugins.
-        PluginVerdict::Allow { can_join: e.can_join }
+        let verdict = PluginVerdict::Allow { can_join: e.can_join };
+        if !e.can_join || !self.0.plugins_ask.load(Ordering::Relaxed) {
+            return verdict;
+        }
+        // The plugins run in the game loop, which looks once per frame.
+        let (answer, answered) = mpsc::channel();
+        let (user_id, ip, country) = (e.user_id.into(), e.ip.into(), e.region.into());
+        self.0.applicants.lock().push(Applicant { user_id, ip, country, answer });
+        match tokio::task::block_in_place(|| answered.recv_timeout(PLUGIN_ANSWER)) {
+            Ok(Ok(())) => verdict,
+            Ok(Err(reason)) => PluginVerdict::Deny { custom_reject: Some(custom_rejection(&reason)), force: false },
+            Err(_) => {
+                tracing::warn!("The plugins did not say in time whether {} may join.", e.user_id);
+                PluginVerdict::Deny { custom_reject: None, force: true }
+            }
+        }
     }
     fn disable_idle_mode(&self) {
         self.0.idle.lock().preauth_disable(self.0.active());
@@ -162,6 +214,47 @@ fn verified_servers_always_let_the_global_banning_team_in() {
     assert!(!hooks.ban_team_slots() && !hooks.ban_team_bypass_geo());
     shared.verified.store(true, Ordering::Relaxed);
     assert!(hooks.ban_team_slots() && hooks.ban_team_bypass_geo());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn plugins_have_a_say_in_who_joins() {
+    let shared = Shared::new(IdleMode::new(false, 0, 0, 1));
+    let ask = |shared: &Arc<Shared>, user_id: &str, can_join| {
+        let hooks = Hooks(shared.clone());
+        hooks.on_preauthenticating(&PreauthEvent {
+            can_join,
+            user_id,
+            ip: "192.0.2.1",
+            expiration: 0,
+            flags: Default::default(),
+            region: "BR",
+            signature: None,
+            addr: "192.0.2.1:5000".parse().unwrap(),
+            read_position: 0,
+        })
+    };
+    assert!(matches!(ask(&shared, "1@steam", true), PluginVerdict::Allow { can_join: true }));
+    shared.plugins_ask.store(true, Ordering::Relaxed);
+    assert!(matches!(ask(&shared, "1@steam", false), PluginVerdict::Allow { can_join: false }));
+
+    let game = shared.clone();
+    let thread = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        while seen.len() < 2 {
+            for a in std::mem::take(&mut *game.applicants.lock()) {
+                let verdict = if a.user_id == "1@steam" { Ok(()) } else { Err("é".repeat(300)) };
+                a.answer.send(verdict).unwrap();
+                seen.push((a.user_id, a.ip, a.country));
+            }
+            std::thread::yield_now();
+        }
+        seen
+    });
+    let (first, second) = tokio::spawn(async move { (ask(&shared, "1@steam", true), ask(&shared, "2@steam", true)) }).await.unwrap();
+    assert!(matches!(first, PluginVerdict::Allow { can_join: true }));
+    let PluginVerdict::Deny { custom_reject: Some(data), force: false } = second else { panic!() };
+    assert_eq!((data[0], data.len()), (10, 3 + 400));
+    assert_eq!(thread.join().unwrap()[1], ("2@steam".into(), "192.0.2.1".into(), "BR".into()));
 }
 
 #[test]

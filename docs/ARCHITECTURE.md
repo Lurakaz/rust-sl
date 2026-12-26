@@ -16,6 +16,30 @@ from values extracted from the game's assets (see [`data/README.md`](../data/REA
 | `sl-physics` | PhysX 4.1 scene for capsules, queries, ragdolls and pickups | Unity physics |
 | `sl-game` | Game logic: roles, SCPs, items, rounds, warhead, decontamination and the rest | `Northwood.SCPSL` |
 | `sl-server` | The binary: arguments, startup, main loop, wiring | `CustomNetworkManager`, `ServerConsole` |
+| `sl-plugin` | The SDK of plugins: events, handles, commands, timers, settings | `LabApi` |
+| `sl-plugins` | Loads plugin libraries and runs their handlers | `LabApi.Loader` |
+
+## Plugins
+
+[`PLUGINS.md`](PLUGINS.md) is the guide for authors. This is how it works inside.
+
+Rust has no stable ABI, so a plugin and the server only share C functions and bytes. A plugin
+exports one static, `RUSTSL_PLUGIN`, with the functions that create, call and destroy it. Events,
+calls and answers cross the border encoded with `postcard`.
+
+- **Events.** The macros `tell!`, `allowed!` and `ask!` in `sl-game/src/plugins.rs` show an event
+  to the plugins. They first look at a table of the events somebody listens to, so the others cost
+  one lookup. An event has a number made from its name and its fields; a server and a plugin that
+  disagree about one event still work with all others.
+- **Calls.** A handle is a number, like a `netId` or a serial. Questions run at once on
+  `plugins::Access`. Changes wait in a queue until the game is done with what it is doing, because
+  a handler that kills a player in the middle of a shot would pull the floor from under it.
+- **Watched events.** Some changes have no single place in the code, like entering a room.
+  `plugins/watch.rs` compares them with the last frame, and only if a plugin listens.
+- **Unsafe code** is in `sl_plugin::abi` and `sl-plugins`. The game itself forbids it.
+
+`tools/plugin-events.py` runs the tests of `sl-game` with a plugin that listens to everything, and
+then cancels every event in turn to see that what comes after it does not happen.
 
 ## Protocol reference
 

@@ -14,7 +14,7 @@ async fn facility(count: usize) -> Lobby {
     .await;
     l.world.spawn_host(&mut l.server);
     l.server.begin_frame();
-    l.world.force_round_start(&l.server);
+    l.world.force_round_start(&mut l.server);
     l.drain();
     l
 }

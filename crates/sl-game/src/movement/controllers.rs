@@ -145,6 +145,10 @@ impl World {
     }
 
     /// FpcGravityController.ServerSetGravity also accepts spectators.
+    pub(crate) fn fpc_gravity(&self, id: u32) -> [f32; 3] {
+        let set = self.movement.controllers.get(&id).and_then(|s| s.gravity);
+        set.or_else(|| self.movement.motors.get(&id).map(|m| m.gravity)).unwrap_or([0., -19.6, 0.])
+    }
     pub fn set_fpc_gravity(&mut self, srv: &mut Server, id: u32, gravity: [f32; 3]) -> bool {
         let Some(player) = self.player_id(id) else {
             return false;

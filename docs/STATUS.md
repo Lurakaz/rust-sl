@@ -24,6 +24,9 @@ layout and `config_gameplay.txt`. `cmdbinding.txt` is synced to clients when
 password, permissions and kick power from the config, command responses, and console and log
 subscriptions.
 
+**Plugins.** Native libraries in Rust with about 300 events, commands, permissions, settings,
+timers and server-specific settings menus. See [`PLUGINS.md`](PLUGINS.md).
+
 **Logs and metrics.** `ServerLogs` files with the original modules and types, and the round
 metrics JSON of `save_metrics`.
 

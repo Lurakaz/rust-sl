@@ -11,6 +11,7 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, NetworkWriter, WireWrite};
+use sl_plugin::api::{Player, Ragdoll};
 
 const IDENTITY: &str = "Scp3114Identity";
 const DISGUISE: &str = "Scp3114Disguise";
@@ -139,7 +140,9 @@ impl World {
     pub(crate) fn clear_grip(&mut self, id: u32) {
         if let Some(s) = self.movement.skeletons.remove(&id) {
             if let Some(g) = s.grip {
-                self.set_movement_effect(g.target, MovementEffect::Strangled, 0)
+                self.set_movement_effect(g.target, MovementEffect::Strangled, 0);
+                let (player, target) = (Player(id), Player(g.target));
+                self.tell_later(|_| sl_plugin::events::Scp3114Released { player, target });
             }
         }
     }
@@ -296,11 +299,12 @@ impl World {
         self.send_equip(srv, id, Recipients::Ready, 0);
         self.sync_skeleton(srv, id, Recipients::Ready);
     }
-    fn reveal(&mut self, srv: &mut Server, id: u32) {
-        let s = self.movement.skeletons.get_mut(&id).unwrap();
-        if s.status() != 2 {
+    fn reveal(&mut self, srv: &mut Server, id: u32, forced: bool) {
+        let player = Player(id);
+        if self.movement.skeletons[&id].status() != 2 || !allowed!(self, srv, Scp3114Revealing { player, forced }) {
             return;
         }
+        let s = self.movement.skeletons.get_mut(&id).unwrap();
         s.duration.clear();
         s.active = false;
         s.window.trigger(srv.local_time(), 12.);
@@ -314,6 +318,7 @@ impl World {
         self.sync_skeleton(srv, id, Recipients::Ready);
         self.send_grip(srv, id, Recipients::Ready, 5);
         self.skeleton_line(srv, id, 4);
+        tell!(self, srv, Scp3114Revealed { player, forced });
     }
     fn equip_skin(&mut self, srv: &mut Server, id: u32, r: &mut NetworkReader<'_>) {
         let Ok(reference) = r.read_network_behaviour() else {
@@ -351,6 +356,8 @@ impl World {
             4
         } else if s.status() == 2 {
             5
+        } else if !allowed!(self, srv, Scp3114Disguising { player: Player(id), ragdoll: Ragdoll(net) }) {
+            6
         } else {
             0
         };
@@ -395,6 +402,7 @@ impl World {
             },
         );
         self.send_equip(srv, id, Recipients::Ready, 0);
+        tell!(self, srv, Scp3114Disguised { player: Player(id), ragdoll: Ragdoll(net) });
     }
     pub(crate) fn skeleton_input(
         &mut self,
@@ -408,7 +416,7 @@ impl World {
         };
         match class {
             DISGUISE => self.equip_skin(srv, id, r),
-            "Scp3114Reveal" => self.reveal(srv, id),
+            "Scp3114Reveal" => self.reveal(srv, id, false),
             SLAP if s.status() == 0 && s.grip.is_none() => self.skeleton_slap(srv, id, r),
             STRANGLE => self.strangle(srv, id, r),
             DANCE => {
@@ -423,7 +431,11 @@ impl World {
                 } else {
                     s.dance = None
                 }
+                let dance = s.variant;
                 self.send_dance(srv, id, Recipients::Ready);
+                if on {
+                    tell!(self, srv, Scp3114Danced { player: Player(id), dance });
+                }
             }
             _ => {}
         }
@@ -476,7 +488,7 @@ impl World {
             })
             .filter_map(|n| Some((attack.score(self, srv, n, 0.8, 1.)?, n)))
             .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        let mut result = attack.strike_windows(self, id, 0.8, 1., 20.);
+        let mut result = attack.strike_windows(self, srv, id, 0.8, 1., 20.);
         if let Some((_, target)) = target {
             result |= if !self.skeleton_hit(srv, id, target, Scp3114Attack::Slap, 20.) {
                 8
@@ -574,7 +586,11 @@ impl World {
         {
             return;
         }
-        let Some(grip) = self.acquire(srv, id, r) else {
+        let player = Player(id);
+        let grip = self
+            .acquire(srv, id, r)
+            .filter(|g| allowed!(self, srv, Scp3114Strangling { player, target: Player(g.target) }));
+        let Some(grip) = grip else {
             self.end_grip(srv, id, 3);
             return;
         };
@@ -583,6 +599,7 @@ impl World {
         self.set_movement_effect(grip.target, MovementEffect::Strangled, 1);
         self.skeleton_line(srv, id, 6);
         self.send_grip(srv, id, Recipients::Ready, 0);
+        tell!(self, srv, Scp3114Strangled { player, target: Player(grip.target) });
     }
     fn end_grip(&mut self, srv: &mut Server, id: u32, kind: u8) {
         let s = self.movement.skeletons.get_mut(&id).unwrap();
@@ -602,6 +619,9 @@ impl World {
             self.set_movement_effect(g.target, MovementEffect::Strangled, 0);
         }
         self.send_grip(srv, id, Recipients::Ready, kind);
+        if let Some(g) = grip {
+            tell!(self, srv, Scp3114Released { player: Player(id), target: Player(g.target) });
+        }
     }
     pub(crate) fn interrupt_grip(&mut self, srv: &mut Server, id: u32) {
         if self
@@ -780,7 +800,7 @@ impl World {
         let now = srv.local_time();
         if s.status() == 2 {
             if s.duration.is_ready(now) || !self.deaths.ragdolls.contains_key(&s.body) {
-                self.reveal(srv, id)
+                self.reveal(srv, id, true)
             }
         } else {
             let idle = &mut self.movement.skeletons.get_mut(&id).unwrap().idle;

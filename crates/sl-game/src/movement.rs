@@ -336,6 +336,13 @@ impl World {
     pub(crate) fn motor_state(&self, id: u32) -> Option<u8> {
         self.movement.motors.get(&id).map(|m| m.state)
     }
+    /// The speed of the last jump, once.
+    pub(crate) fn take_jump(&mut self, id: u32) -> Option<f32> {
+        self.movement.motors.get_mut(&id)?.jumped.take()
+    }
+    pub(crate) fn rage_096(&self, id: u32) -> Option<Scp096State> {
+        self.movement.motors.get(&id).filter(|_| self.current_role(id).is_some_and(|r| r.role == Role::Scp096)).map(|m| m.effects.scp096)
+    }
     /// The slowdown of the passable colliders around a phasing motor.
     pub(crate) fn motor_obstacle(&self, id: u32) -> f32 {
         self.movement.motors.get(&id).map_or(0., |m| m.sinkhole.obstacle)
@@ -443,7 +450,11 @@ impl World {
             let active = self
                 .stats(id)
                 .is_some_and(|s| s.has_flag(crate::stats::admin::NOCLIP));
-            self.set_noclip(id, !active);
+            let (player, enabled) = (sl_plugin::api::Player(id), !active);
+            if allowed!(self, srv, PlayerTogglingNoclip { player, enabled }) {
+                self.set_noclip(id, enabled);
+                tell!(self, srv, PlayerToggledNoclip { player, enabled });
+            }
         } else {
             self.game_console(srv, id, "Noclip is not supported for this class.", "yellow");
         }

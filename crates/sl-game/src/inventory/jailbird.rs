@@ -221,7 +221,11 @@ impl World {
                 }
                 self.jailbird_attack(srv, id, serial, Some(&mut reader));
             }
-            msg::INSPECT => self.jailbird_rpc(srv, serial, header, &[]),
+            msg::INSPECT => {
+                if self.may_inspect(srv, id, serial) {
+                    self.jailbird_rpc(srv, serial, header, &[]);
+                }
+            }
             msg::CHARGE_FAILED => {
                 j.load = None;
                 self.jailbird_rpc(srv, serial, header, &[]);

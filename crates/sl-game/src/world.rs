@@ -144,6 +144,7 @@ pub struct World {
     pub(crate) specific: crate::settings::Specific,
     pub(crate) disarmed: crate::disarming::Disarmed,
     pub(crate) friendly_fire: crate::friendly_fire::FriendlyFire,
+    pub(crate) plugins: crate::plugins::Plugins,
     ids: PlayerIds,
     entities: HashMap<u32, Vec<Component>>,
 }
@@ -223,6 +224,7 @@ impl World {
             specific: Default::default(),
             disarmed: Default::default(),
             friendly_fire: Default::default(),
+            plugins: Default::default(),
             movement: Default::default(),
             ids: PlayerIds::default(),
             entities: HashMap::default(),
@@ -320,6 +322,8 @@ impl World {
         self.uptime = old.uptime;
         self.deaths.overwatch_users = old.deaths.overwatch_users;
         self.ids = old.ids;
+        self.specific = old.specific.carry();
+        self.plugins = old.plugins.carry();
     }
     pub(crate) fn get<T: Behaviour>(&self, n: u32, index: usize) -> Option<&T> {
         let component = self.entities.get(&n)?.get(index)?;

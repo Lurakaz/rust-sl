@@ -6,14 +6,21 @@ use crate::{
     inventory::{effects::index::MOVEMENT_BOOST, ItemType},
     join::require,
     layout::geometry::{HITREG, INTERACTABLE, MOVEMENT},
+    plugins::fit,
     roles::{is_enemy, RoleTypeId as Role},
     toys::Spawnable,
     SettingValue, World,
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, stable_hash, NetworkWriter};
+use sl_plugin::{
+    api::Player,
+    events::PlayerChangedSetting,
+    settings::{Setting, SettingAnswer, SettingKind},
+};
 
 type Reply = Result<String, String>;
+type Label = std::borrow::Cow<'static, str>;
 
 /// ServerSpecificSettingsSync.Version.
 const VERSION: i32 = 1;
@@ -34,11 +41,11 @@ enum Entry {
     Keybind(i32),
     /// Options and DropdownEntryType.
     Dropdown(Vec<String>, u8),
-    TwoButtons { a: &'static str, b: &'static str, default_b: bool },
+    TwoButtons { a: Label, b: Label, default_b: bool },
     Slider { default: f32, min: f32, max: f32, integer: bool, format: &'static str, shown: &'static str },
     /// Character limit of a standard input field with the "..." placeholder.
     Plaintext(u16),
-    Button { text: &'static str, hold: f32 },
+    Button { text: Label, hold: f32 },
     /// FoldoutMode. The hint is the collapsed text.
     TextArea(u8),
 }
@@ -145,7 +152,7 @@ fn foldout(text: &str, mode: u8) -> Definition {
     Definition::new(text, Entry::TextArea(mode))
 }
 fn buttons(label: &str, a: &'static str, b: &'static str) -> Definition {
-    Definition::new(label, Entry::TwoButtons { a, b, default_b: false })
+    Definition::new(label, Entry::TwoButtons { a: a.into(), b: b.into(), default_b: false })
 }
 fn slider(label: &str) -> Definition {
     let entry = Entry::Slider { default: 0., min: 0., max: 1., integer: false, format: "0.##", shown: "{0}" };
@@ -161,7 +168,7 @@ fn dropdown(label: &str, options: &[&str], kind: u8) -> Definition {
     Definition::new(label, Entry::Dropdown(options.iter().map(|&s| s.into()).collect(), kind))
 }
 fn button(label: &str, text: &'static str) -> Definition {
-    Definition::new(label, Entry::Button { text, hold: 0. })
+    Definition::new(label, Entry::Button { text: text.into(), hold: 0. })
 }
 /// DropdownEntryType and FoldoutMode values.
 const REGULAR: u8 = 0;
@@ -172,6 +179,14 @@ const EXTEND_ON_ENTRY: u8 = 2;
 const COLLAPSED_BY_DEFAULT: u8 = 3;
 const EXTENDED_BY_DEFAULT: u8 = 4;
 
+/// Whether the settings of plugins fit in one message.
+fn sendable(srv: &Server, settings: &[Definition]) -> bool {
+    let fits = entries_pack(settings).position() <= srv.max_message_size(RELIABLE);
+    if !fits {
+        tracing::error!("The plugins define more settings than fit in one message. Players keep the old ones.");
+    }
+    fits
+}
 fn entries_pack(settings: &[Definition]) -> NetworkWriter {
     let mut w = NetworkWriter::new();
     w.write_u16(message_id(ENTRIES_PACK));
@@ -228,6 +243,11 @@ pub(crate) struct Specific {
     any_spawned: bool,
 }
 impl Specific {
+    /// The menu of the plugins stays for the next round.
+    pub(crate) fn carry(self) -> Self {
+        let defined = if self.active.is_none() { self.defined } else { Vec::new() };
+        Self { defined, ..Default::default() }
+    }
     fn example(&self) -> Option<Example> {
         self.active.map(|i| EXAMPLES[i].0)
     }
@@ -390,7 +410,7 @@ fn spawner(kind: Spawnable) -> Vec<Definition> {
     let scaled = |id, label, max, default| number(id, label, max, default, false, "0.00", "x{0}");
     let confirm = |id| button("Confirm Spawning", "Spawn").id(id);
     let toggle = |id, label, a, b| {
-        Definition::new(label, Entry::TwoButtons { a, b, default_b: true }).id(id).server_only()
+        Definition::new(label, Entry::TwoButtons { a: Label::Borrowed(a), b: Label::Borrowed(b), default_b: true }).id(id).server_only()
     };
     match kind {
         Spawnable::Primitive => vec![
@@ -442,7 +462,64 @@ pub(crate) fn single_text(v: f32) -> String {
     rounded.to_string()
 }
 
+/// The entries of a plugin. A pack has room for 255.
+fn from_plugin(entries: Vec<Setting>) -> Vec<Definition> {
+    let owned = |text: String| -> Label { fit(&text).to_owned().into() };
+    let convert = |s: Setting| {
+        let entry = match s.kind {
+            SettingKind::Header => Entry::GroupHeader { reduced: false },
+            SettingKind::Keybind { key } => Entry::Keybind(key),
+            SettingKind::Dropdown { options } => {
+                Entry::Dropdown(options.iter().take(255).map(|o| fit(o).to_owned()).collect(), REGULAR)
+            }
+            SettingKind::Buttons { a, b } => Entry::TwoButtons { a: owned(a), b: owned(b), default_b: false },
+            SettingKind::Slider { default, min, max, integer } => {
+                Entry::Slider { default, min, max, integer, format: "0.##", shown: "{0}" }
+            }
+            SettingKind::Input { limit } => Entry::Plaintext(limit),
+            SettingKind::Button { text, hold } => Entry::Button { text: owned(text), hold },
+            SettingKind::Text => Entry::TextArea(0),
+        };
+        let text = matches!(entry, Entry::GroupHeader { .. } | Entry::TextArea(_));
+        let mut definition = Definition::new(fit(&s.label), entry);
+        if !text {
+            definition.id = s.id;
+        }
+        definition.hint = s.hint.map(|h| fit(&h).to_owned());
+        definition
+    };
+    entries.into_iter().take(255).map(convert).collect()
+}
+
 impl World {
+    /// The menu of the plugins, instead of what is there.
+    pub(crate) fn define_plugin_settings(&mut self, srv: &mut Server, entries: Vec<Setting>) {
+        let settings = from_plugin(entries);
+        if !sendable(srv, &settings) {
+            return;
+        }
+        self.specific = Specific::default();
+        self.set_definitions(settings);
+        self.send_all_settings(srv);
+    }
+    /// Shows one player other settings. The server still only takes answers to the defined ones.
+    pub(crate) fn send_plugin_settings(&self, srv: &mut Server, id: u32, entries: Vec<Setting>) {
+        let settings = from_plugin(entries);
+        if sendable(srv, &settings) {
+            self.send_settings(srv, &entries_pack(&settings), |other, _| other == id);
+        }
+    }
+    fn setting_answer(&self, id: u32, code: u8, setting: i32) -> Option<SettingAnswer> {
+        Some(match self.setting(id, code, setting)? {
+            SettingValue::Keybind(down) => SettingAnswer::Keybind(*down),
+            SettingValue::Dropdown(index) => SettingAnswer::Dropdown((*index).into()),
+            SettingValue::TwoButtons(second) => SettingAnswer::Buttons(*second),
+            SettingValue::Slider(value, dragging) => SettingAnswer::Slider(*value, *dragging),
+            SettingValue::Text(text) => SettingAnswer::Input(String::from_utf16_lossy(text)),
+            SettingValue::Button(_) => SettingAnswer::Pressed,
+        })
+    }
+
     /// The DefinedSettings setter, with the types and character limits that
     /// ServerPrevalidateClientResponse checks.
     fn set_definitions(&mut self, settings: Vec<Definition>) {
@@ -527,6 +604,11 @@ impl World {
         }
         let session = self.sessions.get_mut(&id).unwrap();
         session.settings.response(code, setting, payload, &self.defined_settings)?;
+        if self.specific.active.is_none() && self.wants::<PlayerChangedSetting>() {
+            if let Some(answer) = self.setting_answer(id, code, setting) {
+                self.emit(srv, &mut PlayerChangedSetting { player: Player(id), id: setting, answer });
+            }
+        }
         match self.specific.example() {
             Some(Example::Abilities) => self.ability_input(srv, id, code, setting),
             Some(Example::TextAreas) if setting == stable_hash(SCAN_BUTTON) => self.scan_humans(srv, id),
@@ -754,7 +836,9 @@ impl World {
         };
         let mut settings = std::mem::take(&mut self.specific.defined);
         let noun = spawner.noun;
-        let hold = |label: &str, id, text, hold| Definition::new(label, Entry::Button { text, hold }).id(id);
+        let hold = |label: &str, id, text: &'static str, hold| {
+            Definition::new(label, Entry::Button { text: text.into(), hold }).id(id)
+        };
         if !self.specific.any_spawned {
             settings.push(header(&format!("Destroy Spawned {noun}s")));
             settings.push(hold(&format!("All {noun}s"), spawner.destroy_all, "Destroy All (HOLD)", 2.));

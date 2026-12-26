@@ -213,6 +213,11 @@ impl Permissions {
             None => self.group(user),
         }
     }
+    /// The name of [`Self::effective_group`].
+    pub fn group_name<'a>(&'a self, user: &str, assignment: Option<&'a str>) -> Option<&'a str> {
+        let name = assignment.or_else(|| self.members.get(user).map(String::as_str))?;
+        self.named(name).map(|_| name)
+    }
     pub fn group(&self, user: &str) -> Option<&Group> {
         self.groups.get(self.members.get(user)?)
     }
@@ -322,32 +327,46 @@ pub(crate) fn node<'a>(commands: &'a [Node], name: &str) -> Option<&'a Node> {
     commands.iter().find(alias).or_else(|| commands.iter().find(|c| c.command.eq_ignore_ascii_case(name)))
 }
 
-pub fn commands() -> &'static [u8] {
-    use sl_mirror::NetworkWriter;
-    static DATA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    DATA.get_or_init(|| {
-        let commands = catalog();
-        let mut w = NetworkWriter::new();
-        w.write_i32(commands.iter().map(|c| 1 + c.aliases.len() as i32).sum());
-        for c in commands {
-            w.write_string(Some(&c.command)).unwrap();
-            w.write_i32(c.usage.as_ref().map_or(-1, |u| u.len() as i32));
-            for arg in c.usage.iter().flatten() {
-                w.write_string(Some(arg)).unwrap();
-            }
-            w.write_string(c.description.as_deref()).unwrap();
-            w.write_string(None).unwrap();
-            w.write_bool(c.hidden);
-            for alias in &c.aliases {
-                w.write_string(Some(alias)).unwrap();
-                w.write_i32(-1);
-                w.write_string(None).unwrap();
-                w.write_string(Some(&c.command)).unwrap();
-                w.write_bool(c.hidden);
-            }
+/// The CommandData the panel completes commands with: the game's and then those of plugins.
+pub(crate) fn commands(plugins: &[sl_plugin::command::Command]) -> Vec<u8> {
+    let mut w = sl_mirror::NetworkWriter::new();
+    let mut count = 0;
+    let mut add = |name: &str, usage: Option<&[&str]>, description: Option<&str>, aliases: &[String], hidden| {
+        // Strings over the limit of Mirror only come from plugins, which lose the command here.
+        let fits = |text: &str| text.len() < 32_000;
+        if !std::iter::once(name).chain(description).chain(usage.iter().copied().flatten().copied()).all(fits) {
+            return;
         }
-        w.as_slice().to_vec()
-    })
+        w.write_string(Some(name)).unwrap();
+        w.write_i32(usage.map_or(-1, |u| u.len() as i32));
+        for arg in usage.into_iter().flatten() {
+            w.write_string(Some(arg)).unwrap();
+        }
+        w.write_string(description).unwrap();
+        w.write_string(None).unwrap();
+        w.write_bool(hidden);
+        for alias in aliases.iter().filter(|a| fits(a)) {
+            w.write_string(Some(alias)).unwrap();
+            w.write_i32(-1);
+            w.write_string(None).unwrap();
+            w.write_string(Some(name)).unwrap();
+            w.write_bool(hidden);
+            count += 1;
+        }
+        count += 1;
+    };
+    for c in catalog() {
+        let usage: Option<Vec<&str>> = c.usage.as_ref().map(|u| u.iter().map(String::as_str).collect());
+        add(&c.command, usage.as_deref(), c.description.as_deref(), &c.aliases, c.hidden);
+    }
+    for c in plugins.iter().filter(|c| c.audiences().0) {
+        let (name, aliases, description, usage) = c.describe();
+        let usage: Vec<&str> = usage.split_whitespace().collect();
+        add(name, Some(&usage), Some(description), aliases, false);
+    }
+    let mut data = i32::to_le_bytes(count).to_vec();
+    data.extend(w.as_slice());
+    data
 }
 
 #[test]
@@ -370,7 +389,8 @@ fn shared_roles_merge_fields_and_rights_but_local_members_win() {
 
 #[test]
 fn command_catalog_includes_aliases() {
-    let mut r = sl_mirror::NetworkReader::new(commands());
+    let data = commands(&[]);
+    let mut r = sl_mirror::NetworkReader::new(&data);
     let mut alias = false;
     for _ in 0..r.read_i32().unwrap() {
         let name = r.read_string().unwrap().unwrap();

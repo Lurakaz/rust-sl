@@ -5,6 +5,7 @@ use crate::movement::ballistics::{ImpactSettings, Pattern};
 use serde::Deserialize;
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::{self, Player};
 use std::collections::VecDeque;
 
 mod action;
@@ -450,6 +451,26 @@ impl Ctx<'_> {
     fn instance(&mut self) -> &mut Instance {
         self.world.inventory.guns.instances.entry(self.serial).or_default()
     }
+    /// How plugins see the player and the firearm.
+    fn handles(&self) -> (Player, api::Item, ItemType) {
+        (Player(self.id), api::Item(self.serial.into()), self.gun().kind)
+    }
+    fn may_shoot(&mut self) -> bool {
+        let (player, item, kind) = self.handles();
+        allowed!(self.world, self.srv, PlayerShooting { player, item, kind })
+    }
+    fn tell_shot(&mut self) {
+        let (player, item, kind) = self.handles();
+        tell!(self.world, self.srv, PlayerShot { player, item, kind });
+    }
+    fn may_dry_fire(&mut self) -> bool {
+        let (player, item, _) = self.handles();
+        allowed!(self.world, self.srv, PlayerDryFiring { player, item })
+    }
+    fn tell_dry_fired(&mut self) {
+        let (player, item, _) = self.handles();
+        tell!(self.world, self.srv, PlayerDryFired { player, item });
+    }
     /// The instance still exists and is Inventory.CurInstance.
     fn held(&self) -> bool {
         self.world.held_serial(self.id) == self.serial
@@ -682,7 +703,7 @@ impl World {
     }
 
     /// AmmoType and AmmoMax of a firearm's IPrimaryAmmoContainerModule.
-    pub(super) fn firearm_ammo_max(&self, serial: u16, kind: ItemType) -> Option<(ItemType, i32)> {
+    pub(crate) fn firearm_ammo_max(&self, serial: u16, kind: ItemType) -> Option<(ItemType, i32)> {
         let code = self.inventory.guns.by_serial.get(&serial).map_or(0, |gun| gun.code);
         Some((primary_ammo(kind)?, definition(kind)?.capacity(code)))
     }
@@ -729,8 +750,15 @@ impl World {
         }
         let serial = self.held_serial(id);
         let Some(mut c) = self.firearm_ctx(srv, id, serial) else { return };
-        let kind = c.gun().kind;
+        let (player, item, kind) = c.handles();
+        let old = c.gun().code;
+        let Some(asked) = ask!(c.world, c.srv, PlayerChangingAttachments { player, item, old, code: requested }) else {
+            return;
+        };
+        let requested = asked.code;
         c.apply_code(c.def.validate(requested));
+        let code = c.gun().code;
+        tell!(c.world, c.srv, PlayerChangedAttachments { player, item, old, code });
         if let Some(session) = self.sessions.get_mut(&id) {
             session.settings.attachments.insert(kind as u8, requested);
         }
@@ -744,6 +772,34 @@ impl World {
     /// AttachmentCodeSync of a serial.
     pub(crate) fn firearm_code(&self, serial: u16) -> u32 {
         self.inventory.guns.by_serial.get(&serial).map_or(0, |g| g.code)
+    }
+    /// The rounds in the magazine or the cylinder, and those chambered.
+    pub(crate) fn firearm_rounds(&self, serial: u16) -> Option<(u16, u16)> {
+        let gun = self.inventory.guns.by_serial.get(&serial)?;
+        let stored = gun.stored();
+        Some((stored.max(0) as u16, (gun.total() - stored).max(0) as u16))
+    }
+    /// Loads the magazine, which is put in if there is none, or the cylinder.
+    pub(crate) fn set_firearm_rounds(&mut self, srv: &mut Server, serial: u16, kind: ItemType, rounds: u16) {
+        let Some(def) = definition(kind) else { return };
+        let gun = self.gun_entry(serial, kind, def);
+        if def.magazine.is_some() {
+            gun.mag = i32::from(rounds) + 1;
+            let gun = *gun;
+            gun.send_mag(self, srv);
+        } else if def.cylinder.is_some() {
+            let rounds = i32::from(rounds).min(def.capacity(gun.code));
+            gun.chambers.fill(0);
+            gun.fill_cylinder(rounds.min(revolver::CHAMBERS as i32));
+            let gun = *gun;
+            gun.send_cylinder(self, srv);
+        }
+    }
+    /// Changes the attachments of a firearm somebody has.
+    pub(crate) fn set_firearm_code(&mut self, srv: &mut Server, id: u32, serial: u16, code: u32) {
+        if let Some(mut c) = self.firearm_ctx(srv, id, serial) {
+            c.apply_code(c.def.validate(code));
+        }
     }
     /// The attachment code of the held firearm and its attachment names.
     pub(crate) fn held_attachments(&self, id: u32) -> Option<(u32, Vec<&'static str>)> {

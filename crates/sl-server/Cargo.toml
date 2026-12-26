@@ -7,6 +7,7 @@ description = "SCP:SL dedicated server binary"
 
 [dependencies]
 sl-game = { path = "../sl-game" }
+sl-plugins = { path = "../sl-plugins" }
 sl-netlib = { path = "../sl-netlib" }
 sl-mirror = { path = "../sl-mirror" }
 sl-core = { path = "../sl-core" }

@@ -500,6 +500,7 @@ impl World {
             live.flight = flight;
         }
         self.scp_pickup_spawned(srv, net, info.kind);
+        tell!(self, srv, PickupCreated { pickup: sl_plugin::api::Pickup(net), kind: info.kind });
         Some(net)
     }
 
@@ -563,9 +564,11 @@ impl World {
     /// ItemPickupBase.DestroySelf.
     pub(crate) fn destroy_pickup(&mut self, srv: &mut Server, net: u32) {
         if self.inventory.pickups.bodies.contains_key(&net) {
+            let kind = self.pickup(net).map_or(ItemType::None, |p| p.info.kind);
             self.forget_projectile(net);
             self.scp_pickup_destroyed(net);
             srv.destroy(net, self);
+            tell!(self, srv, PickupDestroyed { pickup: sl_plugin::api::Pickup(net), kind });
         }
     }
 
@@ -583,14 +586,14 @@ impl World {
     }
 
     /// CollisionDetectionPickup.ProcessCollision: the kinetic energy damages glass.
-    fn pickup_glass_collision(&mut self, net: u32, sqr: f32, window: usize) {
+    fn pickup_glass_collision(&mut self, srv: &mut Server, net: u32, sqr: f32, window: usize) {
         let Some(info) = self.pickup(net).map(|p| p.info) else {
             return;
         };
         let projectile = self.inventory.pickups.bodies[&net].projectile.is_some();
         let joules = info.weight * sqr / 2.;
         if joules > MIN_DAMAGE_JOULES && crate::movement::ripples::collision_detection(info.kind, projectile) {
-            self.damage_window(window, joules * DAMAGE_PER_JOULE, None);
+            self.damage_window(srv, window, joules * DAMAGE_PER_JOULE, None);
         }
     }
 
@@ -684,7 +687,7 @@ impl World {
             }
             let buttons = std::mem::take(&mut body.buttons);
             for (sqr, window) in std::mem::take(&mut body.glass) {
-                self.pickup_glass_collision(net, sqr, window);
+                self.pickup_glass_collision(srv, net, sqr, window);
             }
             for button in buttons {
                 let kind = self.pickup(net).map(|p| p.info.kind);

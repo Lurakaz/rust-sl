@@ -10,6 +10,7 @@ use crate::{
 use sl_config::GameConfig;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::rpc::function_hash;
+use sl_plugin::api::Player;
 
 const DETONATE: &str = "System.Void AlphaWarheadController::RpcDetonate(System.Boolean)";
 const GRANTED: &str = "System.Void AlphaWarheadActivationPanel::RpcGranted()";
@@ -169,6 +170,37 @@ impl World {
         self.get(self.warhead.net, self.warhead.component)
     }
 
+    /// The seconds left of a running countdown.
+    pub(crate) fn warhead_time_left(&self, now: f64) -> Option<f32> {
+        let info = self.warhead_state().filter(|_| !self.warhead.detonated)?.info;
+        (info.start != 0.).then(|| info.remaining(now))
+    }
+    /// Moves the end of a running countdown.
+    pub(crate) fn set_warhead_time(&mut self, srv: &Server, seconds: f32) {
+        let Some(state) = self.warhead_state().filter(|s| s.info.start != 0.) else { return };
+        let (mut info, cooldown) = (state.info, state.cooldown);
+        info.start = srv.local_time() + f64::from(seconds - info.duration());
+        self.sync_warhead(info, cooldown);
+    }
+    fn warhead_panel(&self, surface: bool) -> Option<Panel> {
+        if surface { self.warhead.surface } else { self.warhead.lever }
+    }
+    /// The lever of the warhead room, or the cover of the button on the surface.
+    pub(crate) fn warhead_switch(&self, surface: bool) -> bool {
+        let state = self.warhead_panel(surface).and_then(|p| self.get::<WarheadPanel>(p.net, p.component));
+        state.is_some_and(|p| p.enabled)
+    }
+    pub(crate) fn set_warhead_switch(&mut self, surface: bool, enabled: bool) {
+        if let Some(p) = self.warhead_panel(surface).filter(|_| self.warhead_switch(surface) != enabled) {
+            self.edit::<WarheadPanel>(p.net, p.component, 1).enabled = enabled;
+        }
+    }
+    /// The shake of a detonation, without the achievements.
+    pub(crate) fn shake_warhead(&self, srv: &mut Server) {
+        let (net, component) = (self.warhead.net, self.warhead.component as u8);
+        srv.send_rpc(net, component, function_hash(DETONATE), &[0], RELIABLE, true);
+    }
+
     fn sync_warhead(&mut self, info: WarheadInfo, cooldown: f64) {
         let Some(old) = self.warhead_state() else {
             return;
@@ -180,7 +212,7 @@ impl World {
         }
     }
 
-    fn start_warhead(
+    pub(crate) fn start_warhead(
         &mut self,
         srv: &mut Server,
         automatic: bool,
@@ -194,9 +226,16 @@ impl World {
         if state.info.start != 0. || state.cooldown > now || self.warhead.locked {
             return;
         }
-        let mut info = state.info;
+        let (mut info, cooldown) = (state.info, state.cooldown);
+        let by = player.map(Player);
+        if !allowed!(self, srv, WarheadStarting { player: by, automatic }) {
+            if automatic {
+                self.warhead.automatic_at = None;
+            }
+            return;
+        }
         info.start = now;
-        self.sync_warhead(info, state.cooldown);
+        self.sync_warhead(info, cooldown);
         self.warhead.trigger = player.or(self.host);
         self.log(crate::server_logs::Module::Warhead, crate::server_logs::Type::GameEvent, "Countdown started.");
         self.warhead.detonated = false;
@@ -217,9 +256,10 @@ impl World {
             let (seconds, _, kind) = info.timing();
             self.send_authenticated(srv, &subtitle(kind, Some(&seconds.to_string())));
         }
+        tell!(self, srv, WarheadStarted { player: by, automatic });
     }
 
-    fn cancel_warhead(&mut self, srv: &mut Server, player: Option<u32>) {
+    pub(crate) fn cancel_warhead(&mut self, srv: &mut Server, player: Option<u32>) {
         let Some(state) = self.warhead_state() else {
             return;
         };
@@ -228,6 +268,10 @@ impl World {
             return;
         }
         let info = state.info;
+        let by = player.map(Player);
+        if !allowed!(self, srv, WarheadStopping { player: by }) {
+            return;
+        }
         if let Some(id) = player.filter(|_| info.remaining(now) <= 15.) {
             self.achieve(srv, id, crate::achievements::Name::ThatWasClose);
         }
@@ -235,6 +279,7 @@ impl World {
         self.log(crate::server_logs::Module::Warhead, crate::server_logs::Type::GameEvent, "Detonation cancelled.");
         self.trigger_door_event(OpenerEvent::WarheadCancel);
         self.send_authenticated(srv, &subtitle(25, None));
+        tell!(self, srv, WarheadStopped { player: by });
     }
 
     /// CommandSystem.Commands.RemoteAdmin.Warhead, separate from SERVER_EVENT's
@@ -477,8 +522,15 @@ impl World {
         let Some(mut info) = self.warhead_state().map(|s| s.info) else {
             return;
         };
+        let first = !self.warhead.deadman_active;
+        if first && !allowed!(self, srv, DeadmanActivating {}) {
+            return;
+        }
         self.warhead.deadman_active = true;
         self.send_authenticated(srv, &self.deadman_message());
+        if first {
+            tell!(self, srv, DeadmanActivated {});
+        }
         if info.kind == Scenario::DeadmanSwitch {
             return;
         }
@@ -536,18 +588,23 @@ impl World {
             }
             (true, 2) => {
                 let delay = if enabled { 1. } else { 1.35 };
+                let by = Player(player);
                 if self.uptime - self.warhead.last_switch >= delay {
+                    let asked = ask!(self, srv, PlayerUsingWarheadLever { player: by, enabled: !enabled });
+                    let Some(enabled) = asked.map(|e| e.enabled) else { return true };
                     self.warhead.last_switch = self.uptime;
-                    self.edit::<WarheadPanel>(target, panel.component, 1)
-                        .enabled = !enabled;
-                    let state = if enabled { "False" } else { "True" };
+                    self.edit::<WarheadPanel>(target, panel.component, 1).enabled = enabled;
+                    tell!(self, srv, PlayerUsedWarheadLever { player: by, enabled });
+                    let state = if enabled { "True" } else { "False" };
                     let text = format!("{} set the Alpha Warhead status to {state}.", self.logged_name(player));
                     self.log(crate::server_logs::Module::Warhead, crate::server_logs::Type::GameEvent, &text);
                 }
             }
             (false, 1) if !enabled => {
                 let (flags, callback) = self.facility_permissions(player);
-                let allowed = flags & flags::ALPHA_WARHEAD != 0;
+                let can_open = flags & flags::ALPHA_WARHEAD != 0;
+                let asked = ask!(self, srv, PlayerUnlockingWarhead { player: Player(player), can_open });
+                let Some(allowed) = asked.map(|e| e.can_open) else { return true };
                 if allowed {
                     self.edit::<WarheadPanel>(target, panel.component, 1)
                         .enabled = true;
@@ -575,6 +632,9 @@ impl World {
                 // AlphaWarheadActivationPanel has an empty RequesterLogSignature.
                 let requester = Requester { required: flags::ALPHA_WARHEAD, signature: String::new() };
                 self.permission_used(srv, callback, allowed, &requester);
+                if allowed {
+                    tell!(self, srv, PlayerUnlockedWarhead { player: Player(player) });
+                }
             }
             (false, 0)
                 if enabled
@@ -664,6 +724,15 @@ impl World {
     }
 
     fn detonate(&mut self, srv: &mut Server) {
+        let player = self.warhead.trigger.filter(|t| self.host != Some(*t)).map(Player);
+        if !allowed!(self, srv, WarheadDetonating { player }) {
+            let now = srv.local_time();
+            if let Some(info) = self.warhead_state().map(|s| s.info) {
+                self.sync_warhead(info.cancelled(now), now + f64::from(self.auth.config.warhead_cooldown));
+                self.trigger_door_event(OpenerEvent::WarheadCancel);
+            }
+            return;
+        }
         // Detonate's exploded broadcast is guarded by !Info.InProgress in
         // the dedicated build. The countdown stays in progress at zero.
         self.log(crate::server_logs::Module::Warhead, crate::server_logs::Type::GameEvent, "Warhead detonated.");
@@ -705,6 +774,7 @@ impl World {
             true,
         );
         self.warhead.post_time = 0.;
+        tell!(self, srv, WarheadDetonated { player });
     }
 
     pub(crate) fn update_warhead_outlines(&mut self, srv: &mut Server, dt: f32) {

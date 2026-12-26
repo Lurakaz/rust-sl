@@ -3,8 +3,11 @@ Copyright (c) 2026 TryPr0x (https://trypr0x.lol)
 This work is licensed under CC BY-NC-SA 4.0.
 https://creativecommons.org/licenses/by-nc-sa/4.0/
 
-This covers the original work in this repository. The data and code that come
-from SCP: Secret Laboratory keep their own terms: see "License" in README.md.
+This covers the original work in this repository, except crates/sl-plugin and
+plugins/example. Those two folders have a LICENSE file of their own.
+
+The data and code that come from SCP: Secret Laboratory keep their own terms:
+see "License" in README.md.
 
 Attribution-NonCommercial-ShareAlike 4.0 International
 

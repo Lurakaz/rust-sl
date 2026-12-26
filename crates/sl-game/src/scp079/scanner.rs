@@ -5,6 +5,7 @@ use super::{NetworkReader, Recipients, Role, Server, World};
 use crate::roles::Team;
 use sl_core::ConnId;
 use sl_mirror::NetworkWriter;
+use sl_plugin::api::Player;
 
 pub(super) const MAP: &str = "Scp079MapToggler";
 pub(super) const SCANNER_MENU: &str = "Scp079ScannerMenuToggler";
@@ -230,10 +231,19 @@ impl World {
     /// Scp079ScannerTracker.Update on the server.
     pub(super) fn tick_scanner(&mut self, srv: &mut Server, id: u32) {
         self.refresh_tracked(srv, id);
+        let player = Player(id);
+        if self.computers[&id].scanner.step == Step::FindNewTarget {
+            tell!(self, srv, Scp079StartedScan { player });
+        }
         let message = self.update_scan(srv, id);
         if message != 0 {
             self.computers.get_mut(&id).unwrap().scanner.message = message;
             self.send_tracker(srv, id);
+        }
+        if matches!(message, SCAN_NO_RESULTS | SCAN_SUCCESSFUL) {
+            let s = &self.computers[&id].scanner;
+            let found = s.tracked.get(s.detected).copied().flatten().filter(|_| message == SCAN_SUCCESSFUL);
+            tell!(self, srv, Scp079FinishedScan { player, target: found.map(|t| Player(t.hub)) });
         }
     }
 

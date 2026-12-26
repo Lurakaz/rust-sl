@@ -43,6 +43,8 @@ pub(super) struct Motor {
     pub jump: bool,
     pub grounded: bool,
     vertical: f32,
+    /// The speed of a jump plugins have not seen yet.
+    pub jumped: Option<f32>,
     pub(super) scratch: Scratch,
     correction: f32,
     pub locked: bool,
@@ -85,6 +87,7 @@ impl Motor {
             jump: false,
             grounded: true,
             vertical: 0.,
+            jumped: None,
             scratch: Scratch::default(),
             correction: 0.4,
             locked: false,
@@ -367,6 +370,7 @@ impl Motor {
             .absolute(self.reported.waypoint, self.reported.relative)
             .unwrap_or(*pos);
         self.vertical = force * self.modifiers.jump;
+        self.jumped = Some(self.vertical);
         self.grounded = false;
         let before = *pos;
         self.step(&layout.scene, pos, target, dt);
@@ -448,6 +452,9 @@ impl Motor {
             } else {
                 -10.
             };
+            if !sticking {
+                self.jumped = Some(self.vertical);
+            }
         }
         // Scp953Motor.UpdateFloating pulls a fully charged fox down.
         if !self.grounded && self.drive.charge == 1. && !self.drive.triggered {

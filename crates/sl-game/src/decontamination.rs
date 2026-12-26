@@ -16,8 +16,8 @@ const DECONTAMINATING: usize = 13; // PlayerEffectsController.Awake
 const LCZ: u8 = 1;
 const LIFTS: &[i32] = &[2, 3, 4, 5, 12, 13]; // LczA01 through LczC02
 const LOCK: u16 = 0x10;
-const DISABLED: u8 = 1;
-const ACTIVE: u8 = 2;
+pub(crate) const DISABLED: u8 = 1;
+pub(crate) const ACTIVE: u8 = 2;
 
 #[derive(Clone, Copy)]
 struct Phase {
@@ -85,7 +85,11 @@ impl Controller {
 }
 
 impl World {
-    fn decon_status(&self) -> u8 {
+    /// Seconds of the timer.
+    pub(crate) fn decon_elapsed(&self) -> f32 {
+        self.decon.elapsed
+    }
+    pub(crate) fn decon_status(&self) -> u8 {
         self.decon_id
             .and_then(|(n, c)| self.get::<Decontamination>(n, c))
             .map_or(DISABLED, |d| d.status)
@@ -93,6 +97,7 @@ impl World {
 
     fn announce_decon(&mut self, srv: &mut Server) {
         let i = self.decon.phase;
+        tell!(self, srv, DecontaminationAnnounced { phase: i as u32 });
         let last = i == PHASES.len() - 1;
         let mut w = NetworkWriter::new();
         w.write_u16(message_id(ANNOUNCEMENT));
@@ -131,8 +136,12 @@ impl World {
         running
     }
 
-    fn override_decon(&mut self, srv: &mut Server, status: u8) {
+    pub(crate) fn override_decon(&mut self, srv: &mut Server, mut status: u8) {
         let Some((n, c)) = self.decon_id else { return };
+        if status == ACTIVE && !allowed!(self, srv, DecontaminationStarting {}) {
+            // The timer would ask again in the next frame.
+            status = DISABLED;
+        }
         if self.decon_status() != status {
             self.edit::<Decontamination>(n, c, 2).status = status;
         }
@@ -150,6 +159,7 @@ impl World {
                     config.auto_decon_broadcast_time,
                 );
             }
+            tell!(self, srv, DecontaminationStarted {});
         } else {
             self.lock_elevators(LIFTS, LOCK, false);
             self.trigger_door_event(OpenerEvent::DeconReset);

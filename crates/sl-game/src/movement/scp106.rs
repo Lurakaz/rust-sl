@@ -11,6 +11,7 @@ use crate::templates::evaluate;
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, NetworkWriter, WireWrite};
+use sl_plugin::api::Player;
 
 const STALK: &str = "Scp106StalkAbility";
 const SINKHOLE: &str = "Scp106SinkholeController";
@@ -211,6 +212,12 @@ impl World {
         if cost > self.stats(id).map_or(0., |s| s.cur(StatId::Vigor)) {
             return;
         }
+        let Some(asked) = ask!(self, srv, Scp106UsingAtlas { player: Player(id), position: target.into() }) else {
+            return;
+        };
+        let target = crate::plugins::point(asked.position);
+        // Plugins may choose another room.
+        let room = self.layout.room_at(target).unwrap_or(room);
         let m = self.movement.motors.get_mut(&id).unwrap();
         m.sinkhole.atlas = Some(AtlasRequest { target, room, cost });
         self.disclose_106(srv, id, ATLAS, Recipients::Ready);
@@ -234,6 +241,7 @@ impl World {
         self.override_position(srv, id, safe);
         self.movement.motors.get_mut(&id).unwrap().sinkhole.atlas = None;
         self.disclose_106(srv, id, ATLAS, Recipients::Ready);
+        tell!(self, srv, Scp106UsedAtlas { player: Player(id), from: position.into() });
     }
 
     /// Scp106HuntersAtlasAbility.GetSafePosition over SafeLocationFinder.GetLocations.
@@ -360,12 +368,17 @@ impl World {
     }
 
     fn set_stalk(&mut self, srv: &mut Server, id: u32, active: bool) {
+        let player = Player(id);
+        if !allowed!(self, srv, Scp106ChangingStalk { player, active }) {
+            return;
+        }
         let Some(m) = self.movement.motors.get_mut(&id) else {
             return;
         };
         m.effects.stalking = active;
         m.sinkhole.stalk_rpc = u8::from(!active);
         self.send_stalk(srv, id, Recipients::Ready);
+        tell!(self, srv, Scp106ChangedStalk { player, active });
     }
 
     pub(crate) fn send_stalk(&self, srv: &mut Server, id: u32, audience: Recipients) {

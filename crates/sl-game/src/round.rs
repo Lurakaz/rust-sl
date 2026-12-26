@@ -9,6 +9,7 @@ use crate::{
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkMessage, NetworkReader, NetworkWriter};
+use sl_plugin::{command::CommandOrigin, events::RoundEndCheck};
 use tracing::info;
 
 pub(crate) const SHOW_SUMMARY_RPC: &str = "System.Void RoundSummary::RpcShowRoundSummary(RoundSummary/SumInfo_ClassList,RoundSummary/SumInfo_ClassList,RoundSummary/LeadingTeam,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)";
@@ -84,20 +85,11 @@ impl SumInfo {
     }
 }
 
-/// `RoundSummary.LeadingTeam`.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LeadingTeam {
-    FacilityForces,
-    ChaosInsurgency,
-    Anomalies,
-    Flamingos,
-    Draw,
-}
+pub use sl_plugin::types::LeadingTeam;
 
-/// The end condition of `_ProcessServerSideCode`: the round ends once at most one side
-/// (facility, chaos and Class-D, SCPs, flamingos, extra targets) remains.
-pub fn round_end(list: &SumInfo, extra_targets: i32) -> Option<LeadingTeam> {
+/// How many sides (facility, chaos and Class-D, SCPs, flamingos, extra targets) are left, and
+/// the one that leads. `_ProcessServerSideCode` ends the round once at most one remains.
+fn sides(list: &SumInfo, extra_targets: i32) -> (usize, LeadingTeam) {
     let facility = list.mtf_and_guards + list.scientists;
     let chaos = list.chaos_insurgents + list.class_ds;
     let anomalies = list.scps_except_zombies + list.zombies;
@@ -105,10 +97,7 @@ pub fn round_end(list: &SumInfo, extra_targets: i32) -> Option<LeadingTeam> {
         .into_iter()
         .filter(|n| *n > 0)
         .count();
-    if sides > 1 {
-        return None;
-    }
-    Some(if facility > 0 {
+    let leading = if facility > 0 {
         LeadingTeam::FacilityForces
     } else if anomalies > 0 {
         LeadingTeam::Anomalies
@@ -118,7 +107,8 @@ pub fn round_end(list: &SumInfo, extra_targets: i32) -> Option<LeadingTeam> {
         LeadingTeam::Flamingos
     } else {
         LeadingTeam::Draw
-    })
+    };
+    (sides, leading)
 }
 
 /// `RpcShowRoundSummary` arguments.
@@ -280,6 +270,8 @@ pub(crate) struct RoundSummary {
     pub component: usize,
     pub keep_round_on_one: bool,
     pub is_round_ended: bool,
+    /// A plugin ends the round, whoever is left.
+    forced: bool,
     pub class_list_start: SumInfo,
     pub kills: i32,
     pub escaped_class_d: i32,
@@ -299,6 +291,7 @@ impl RoundSummary {
             component,
             keep_round_on_one,
             is_round_ended: false,
+            forced: false,
             class_list_start: SumInfo::default(),
             kills: 0,
             escaped_class_d: 0,
@@ -428,7 +421,10 @@ impl World {
     }
 
     /// `CharacterClassManager.ForceRoundStart` -> `RoundStart.StartTimer`.
-    pub(crate) fn force_round_start(&mut self, srv: &Server) -> bool {
+    pub(crate) fn force_round_start(&mut self, srv: &mut Server) -> bool {
+        if self.lobby.is_none() || !allowed!(self, srv, RoundStarting {}) {
+            return false;
+        }
         let Some(lobby) = self.lobby.as_mut() else {
             return false;
         };
@@ -455,6 +451,7 @@ impl World {
             RELIABLE,
             true,
         );
+        tell!(self, srv, RoundStarted {});
     }
 
     fn team_of(&self, id: u32) -> Team {
@@ -502,7 +499,6 @@ impl World {
     }
 
     /// `RoundSummary.ExtraTargets` setter (dirty bit 1).
-    #[allow(dead_code)] // set by SCP-079 style extra objectives
     pub(crate) fn set_extra_targets(&mut self, value: i32) {
         let Some((net_id, component)) = self.round.summary.as_ref().map(|s| (s.net_id, s.component))
         else {
@@ -583,11 +579,10 @@ impl World {
         srv.send_rpc(n, c, function_hash(UNDIM_SCREEN_RPC), &[], RELIABLE, true);
     }
 
-    /// `RoundSummary.ForceEnd`.
-    #[allow(dead_code)]
+    /// `RoundSummary.ForceEnd`, which also works while enemies are left.
     pub(crate) fn force_round_end(&mut self) {
-        if let Some(s) = self.round.summary.as_mut() {
-            s.is_round_ended = true;
+        if let Some(s) = self.round.summary.as_mut().filter(|s| matches!(s.phase, Phase::Waiting(_))) {
+            (s.is_round_ended, s.forced) = (true, true);
         }
     }
 
@@ -713,9 +708,18 @@ impl World {
         let extra = self.extra_targets();
         let summary = self.round.summary.as_mut().unwrap();
         summary.surviving_scps = list.scps_except_zombies;
-        let ended = round_end(&list, extra);
-        summary.is_round_ended = ended.is_some();
-        let Some(leading) = ended else {
+        let (sides, leading) = sides(&list, extra);
+        let mut can_end = sides <= 1 || std::mem::take(&mut summary.forced);
+        if self.wants::<RoundEndCheck>() {
+            let mut check = RoundEndCheck { can_end };
+            self.emit(srv, &mut check);
+            can_end = check.can_end;
+        }
+        // The next check asks again.
+        let asked = if can_end { ask!(self, srv, RoundEnding { leading }) } else { None };
+        let Some(summary) = self.round.summary.as_mut() else { return };
+        summary.is_round_ended = asked.is_some();
+        let Some(leading) = asked.map(|e| e.leading) else {
             return;
         };
         let start = summary.class_list_start;
@@ -748,6 +752,7 @@ impl World {
             list,
         };
         self.achievements_round_ended(srv, leading);
+        tell!(self, srv, RoundEnded { leading });
     }
 
     /// `RoundRestart.ServerRestartRound`.
@@ -798,6 +803,7 @@ impl World {
         for conn in retry {
             srv.kick(conn, sl_core::disconnect::RETRY_REQUESTED);
         }
+        self.plugins_round_restarted(srv);
         self.destroy_all_dummies(srv);
         self.round.uptime_rounds += 1;
         srv.send_to_all(&RoundRestartMessage::regular(), 4, false);
@@ -808,6 +814,7 @@ impl World {
         // FinishLoadScene spawns the scene objects; the host player is added again.
         self.spawn_host(srv);
         info!("Waiting for players...");
+        tell!(self, srv, WaitingForPlayers {});
         self.round.events.push(RoundEvent::Restarted);
     }
 
@@ -977,13 +984,15 @@ impl World {
         let sender = n.map_or(CommandSender::Console, CommandSender::Player);
         let tokens = crate::join::command_tokens(line);
         let (&name, args) = tokens.split_first()?;
-        if let Some((_, response)) = self.round_command(srv, sender, name, args, false) {
-            return Some(response);
-        }
-        Some(match self.game_console_command(srv, n, name, args) {
-            Some(Ok(response) | Err(response)) => response,
-            None => format!("Command {name} does not exist!"),
-        })
+        let reply = self.run_command(srv, n, CommandOrigin::ServerConsole, name, args, |world, srv, name, args| {
+            world.round_command(srv, sender, name, args, false).or_else(|| {
+                Some(match world.game_console_command(srv, n, name, args)? {
+                    Ok(text) => (true, text),
+                    Err(text) => (false, text),
+                })
+            })
+        });
+        Some(reply.map_or_else(|| format!("Command {name} does not exist!"), |r| r.1))
     }
 }
 

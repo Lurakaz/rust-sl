@@ -631,7 +631,7 @@ mod tests {
         let (a, b) = (l.players[0], l.players[1]);
         l.set_role(a, Role::ClassD);
         l.set_role(b, Role::Scp173);
-        l.world.force_round_start(&l.server);
+        l.world.force_round_start(&mut l.server);
         let start = |l: &mut Lobby, seconds: f64| {
             let lobby = l.world.lobby.as_ref().unwrap().net_id;
             let now = l.server.local_time();

@@ -11,6 +11,7 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, WireWrite};
+use sl_plugin::api::Player;
 
 mod corpses;
 mod zombie;
@@ -226,6 +227,7 @@ impl World {
             doc.target = None;
             // Kill retains the tracking duration, unlike ServerLoseTarget.
             self.sync_doctor(srv, id, SENSE, Recipients::Ready);
+            tell!(self, srv, Scp049KilledTarget { player: Player(id), target: Player(victim) });
         }
     }
 
@@ -233,10 +235,13 @@ impl World {
         let Some(doc) = self.movement.doctors.get_mut(&id) else {
             return;
         };
-        doc.target = None;
+        let lost = doc.target.take();
         doc.sense.trigger(srv.local_time(), 25.);
         doc.tracking.clear();
         self.sync_doctor(srv, id, SENSE, Recipients::Ready);
+        if let Some(target) = lost {
+            tell!(self, srv, Scp049LostTarget { player: Player(id), target: Player(target) });
+        }
     }
 
     pub(super) fn tick_doctor(&mut self, srv: &mut Server, id: u32) {
@@ -279,14 +284,16 @@ impl World {
             return;
         };
         let now = srv.local_time();
+        let player = Player(id);
         if class == CALL {
-            if doc.call_active || !doc.call.is_ready(now) {
+            if doc.call_active || !doc.call.is_ready(now) || !allowed!(self, srv, Scp049UsingCall { player }) {
                 return;
             }
             let doc = self.movement.doctors.get_mut(&id).unwrap();
             doc.marker.trigger(now, 20.);
             doc.call_active = true;
             self.sync_doctor(srv, id, CALL, Recipients::Ready);
+            tell!(self, srv, Scp049UsedCall { player });
             return;
         }
         let Ok(target) = self.read_hub(reader) else {
@@ -298,6 +305,9 @@ impl World {
             }
             self.movement.doctors.get_mut(&id).unwrap().target = None;
             if target.is_none() {
+                if !allowed!(self, srv, Scp049UsingSense { player, target: None }) {
+                    return;
+                }
                 self.movement
                     .doctors
                     .get_mut(&id)
@@ -305,6 +315,7 @@ impl World {
                     .sense
                     .trigger(now, 2.5);
                 self.sync_doctor(srv, id, SENSE, Recipients::Ready);
+                tell!(self, srv, Scp049UsedSense { player, target: None });
                 return;
             }
         }
@@ -325,10 +336,14 @@ impl World {
             if !self.sees(srv, id, camera, m.body().1, 350., geometry::VISION) {
                 return;
             }
+            if !allowed!(self, srv, Scp049UsingSense { player, target: Some(Player(target)) }) {
+                return;
+            }
             let doc = self.movement.doctors.get_mut(&id).unwrap();
             doc.tracking.trigger(now, 20.);
             doc.target = Some(target);
             self.sync_doctor(srv, id, SENSE, Recipients::Ready);
+            tell!(self, srv, Scp049UsedSense { player, target: Some(Player(target)) });
             return;
         }
 
@@ -357,6 +372,11 @@ impl World {
             .unwrap()
             .values[MovementEffect::CardiacArrest as usize]
             != 0;
+        let hub = Player(target);
+        let Some(asked) = ask!(self, srv, Scp049Attacking { player, target: hub, instant_kill: instant }) else {
+            return;
+        };
+        let instant = asked.instant_kill;
         let doc = self.movement.doctors.get_mut(&id).unwrap();
         doc.attack.trigger(now, 1.5);
         doc.instant = instant;
@@ -384,6 +404,7 @@ impl World {
         }
         self.sync_doctor(srv, id, ATTACK, Recipients::Ready);
         self.hitmarker(srv, id, false);
+        tell!(self, srv, Scp049Attacked { player, target: hub, instant_kill: instant });
     }
 
     pub(super) fn tick_cardiac(&mut self, srv: &mut Server, id: u32, dt: f32) {
@@ -521,6 +542,26 @@ mod tests {
         trigger(&mut l, doc, 5, &[]);
         assert_eq!(l.world.movement.doctors[&doc].call.next_use, now + 45.);
         assert!(!l.world.movement.doctors[&doc].call_active);
+    }
+
+    #[tokio::test]
+    async fn plugins_hear_when_the_doctor_loses_the_target() {
+        use sl_plugin::events::Scp049LostTarget;
+        let mut l = Lobby::new(2, Default::default()).await;
+        let (doc, human) = (l.players[0], l.players[1]);
+        l.set_role(doc, Role::Scp049);
+        l.set_role(human, Role::ClassD);
+        let spy = crate::plugins::tests::Spy::new(&mut l);
+        l.server.identity_mut(doc).unwrap().position = [0.; 3];
+        l.server.identity_mut(human).unwrap().position = [0., 0., 1.];
+        let target = l.world.player_id(human).unwrap() as u8;
+        trigger(&mut l, doc, 4, &[target]);
+        assert_eq!(l.world.movement.doctors[&doc].target, Some(human));
+        l.set_role(human, Role::Spectator);
+        l.world.tick_doctor(&mut l.server, doc);
+        l.world.tick_doctor(&mut l.server, doc);
+        let lost = spy.took::<Scp049LostTarget>();
+        assert_eq!((lost.len(), lost[0].player, lost[0].target), (1, Player(doc), Player(human)));
     }
 
     #[tokio::test]

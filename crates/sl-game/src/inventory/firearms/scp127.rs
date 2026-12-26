@@ -9,6 +9,7 @@ use crate::{
 };
 use serde::Deserialize;
 use sl_core::Server;
+use sl_plugin::api::{Item, Player};
 
 /// DeathTranslations.Scp127Bullets.
 pub(super) const TRANSLATION: u8 = 30;
@@ -198,15 +199,25 @@ impl World {
     /// Scp127TierManagerModule.ServerIncreaseExp.
     pub(super) fn scp127_exp(&mut self, srv: &mut Server, owner: u32, serial: u16, amount: f32) {
         let settings = settings();
+        let (player, item) = (Player(owner), Item(serial.into()));
+        let Some(asked) = ask!(self, srv, Scp127GainingExperience { player, item, amount }) else {
+            return;
+        };
+        let amount = crate::plugins::finite(asked.amount);
+        let old = self.inventory.guns.scp127.stats.get(&(serial, owner)).copied().unwrap_or_default();
+        let mut tier = settings.tier(old.exp + amount);
+        if tier != old.tier && !allowed!(self, srv, Scp127LevelingUp { player, item, tier: u32::from(tier) + 1 }) {
+            tier = old.tier;
+        }
         let stats = self.inventory.guns.scp127.stats.entry((serial, owner)).or_default();
-        let old = *stats;
         stats.exp += amount;
-        stats.tier = settings.tier(stats.exp);
+        stats.tier = tier;
         stats.progress = settings.progress(stats.tier, stats.exp);
         let leveled = stats.tier != old.tier;
         if leveled || stats.progress != old.progress {
             self.send_tier(srv, serial, owner);
         }
+        tell!(self, srv, Scp127GainedExperience { player, item, amount });
         if leveled {
             // ToothAndNailHandler.
             if self.inventory.guns.scp127.stats[&(serial, owner)].tier >= 2 {
@@ -216,6 +227,7 @@ impl World {
                 c.voice_rankup();
                 c.grant(settings.rank_ammo);
             }
+            tell!(self, srv, Scp127LeveledUp { player, item, tier: u32::from(tier) + 1 });
         }
     }
 

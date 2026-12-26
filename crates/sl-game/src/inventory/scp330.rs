@@ -13,6 +13,7 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, rpc::function_hash, NetworkWriter};
+use sl_plugin::{api::Player, types::Candy};
 
 const SELECT: &str = "InventorySystem.Items.Usables.Scp330.SelectScp330Message";
 const SYNC: &str = "InventorySystem.Items.Usables.Scp330.SyncScp330Message";
@@ -186,7 +187,7 @@ impl World {
         found
     }
 
-    pub(super) fn bag_candies(&self, serial: u16) -> &[u8] {
+    pub(crate) fn bag_candies(&self, serial: u16) -> &[u8] {
         self.inventory.scp330.bags.get(&serial).map_or(&[], |b| &b.candies)
     }
 
@@ -216,6 +217,13 @@ impl World {
                 self.server_remove_item(srv, id, serial);
             }
         }
+    }
+
+    /// Changes what is in a bag. An empty one is taken away.
+    pub(crate) fn set_bag_candies(&mut self, srv: &mut Server, id: u32, serial: u16, mut candies: Vec<u8>) {
+        candies.truncate(MAX_CANDIES);
+        self.inventory.scp330.bags.entry(serial).or_default().candies = candies;
+        self.refresh_bag(srv, id, serial);
     }
 
     /// Scp330Bag.ServerConfirmAcqusition: the client drops a SyncScp330Message
@@ -653,19 +661,25 @@ impl World {
             return;
         }
         let kind = random_candy(self.holiday);
+        let god = self.stats(player).is_some_and(|s| s.has_flag(admin::GOD_MODE));
+        let candy = Candy::from_index(kind.into()).unwrap_or_default();
+        let lose_hands = !god && uses >= MAX_PER_LIFE;
+        let by = Player(player);
+        let Some(asked) = ask!(self, srv, PlayerTakingCandy { player: by, uses: uses as u32, candy, lose_hands }) else { return };
+        let kind = asked.candy as u8;
         if kind == candy::NONE || !self.try_add_candy(srv, player, kind) {
             return;
         }
         let (net, component) = (self.inventory.scp330.bowls[bowl].net, self.inventory.scp330.bowls[bowl].component);
         srv.send_rpc(net, component, function_hash(SOUND_RPC), &[], RELIABLE, true);
-        let god = self.stats(player).is_some_and(|s| s.has_flag(admin::GOD_MODE));
         let bowl = &mut self.inventory.scp330.bowls[bowl];
-        if !god && uses >= MAX_PER_LIFE {
+        if asked.lose_hands {
             bowl.uses.retain(|u| u.0 != player);
             self.server_set_effect(player, SEVERED_HANDS, 1);
         } else {
             bowl.uses.push((player, now));
         }
+        tell!(self, srv, PlayerTookCandy { player: by, uses: uses as u32, candy: asked.candy, lose_hands: asked.lose_hands });
     }
 
     /// Route an interaction to a registered Scp330Interobject.

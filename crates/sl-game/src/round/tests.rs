@@ -101,7 +101,8 @@ fn end_conditions() {
         (list(|l| { l.warhead_kills = 5; l.scps_except_zombies = 1 }), 0, Some(Anomalies)),
     ];
     for (l, extra, expected) in cases {
-        assert_eq!(round_end(&l, extra), expected, "{l:?} {extra}");
+        let (sides, leading) = sides(&l, extra);
+        assert_eq!((sides <= 1).then_some(leading), expected, "{l:?} {extra}");
     }
 }
 

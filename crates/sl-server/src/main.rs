@@ -189,6 +189,9 @@ async fn main() {
             list.run().await;
         }
     });
+    let plugins = sl_plugins::Paths { root: cfg.app_folder.join("RustSL"), port };
+    info!("Plugins go to {}", plugins.root.join("plugins").display());
+    app.game.start_plugins(&mut srv, Box::new(sl_plugins::Loader::new(plugins)));
     // CharacterClassManager.Start of the host hub.
     let host = app.game.spawn_host(&mut srv);
     // Inventory.OnServerStarted records RoundRestart._bootupTime once.
@@ -282,6 +285,12 @@ async fn main() {
                 query::Event::Closed { key } => app.game.query_closed(key),
                 query::Event::Log(text) => app.game.log_query(&text),
             }
+        }
+
+        shared.plugins_ask.store(app.game.plugins_ask_who_joins(), Ordering::Relaxed);
+        for applicant in std::mem::take(&mut *shared.applicants.lock()) {
+            let verdict = app.game.may_join(&mut srv, &applicant.user_id, &applicant.ip, &applicant.country);
+            let _ = applicant.answer.send(verdict);
         }
 
         while let Ok((player, user, result)) = lookup_rx.try_recv() {
@@ -462,6 +471,7 @@ async fn main() {
     }
 
     info!("Shutting down...");
+    app.game.stop_plugins(&mut srv);
     if let Some(query) = &query {
         query.stop().await;
     }

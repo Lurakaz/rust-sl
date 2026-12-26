@@ -14,6 +14,7 @@ use rapier3d::prelude::*;
 use serde::Deserialize;
 use sl_core::{Identity, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, sync, NetworkWriter, Result as Wire, WireWrite};
+use sl_plugin::api::{self, Player};
 use std::{
     collections::BTreeMap,
     sync::OnceLock,
@@ -152,8 +153,7 @@ pub(crate) enum Kind {
     Light(LightVars),
     Target { sync: bool },
     Interactable { shape: i32, duration: f32, locked: bool },
-    /// SpeakerToy keeps its prefab values.
-    Speaker,
+    Speaker { controller: u8, spatial: bool, volume: f32, distance: [f32; 2] },
     Capybara { collisions: bool },
     Camera { label: String, room: Option<[i32; 3]>, constraints: [[f32; 2]; 3], id: u16 },
     Text { size: [f32; 2], format: Option<String> },
@@ -166,7 +166,7 @@ impl Kind {
             Self::Primitive { .. } | Self::Interactable { .. } | Self::Waypoint { .. } => 3,
             Self::Light(_) => 9,
             Self::Target { .. } | Self::Capybara { .. } => 1,
-            Self::Speaker | Self::Camera { .. } => 5,
+            Self::Speaker { .. } | Self::Camera { .. } => 5,
             Self::Text { .. } => 2,
         }
     }
@@ -187,10 +187,10 @@ impl Kind {
             (Self::Target { sync }, _) => sync.write_to(w),
             (Self::Interactable { duration, .. }, 1) => duration.write_to(w),
             (Self::Interactable { locked, .. }, _) => locked.write_to(w),
-            (Self::Speaker, 0) => 0u8.write_to(w),
-            (Self::Speaker, 1) => true.write_to(w),
-            (Self::Speaker, 2 | 3) => 1f32.write_to(w),
-            (Self::Speaker, _) => 15f32.write_to(w),
+            (Self::Speaker { controller, .. }, 0) => controller.write_to(w),
+            (Self::Speaker { spatial, .. }, 1) => spatial.write_to(w),
+            (Self::Speaker { volume, .. }, 2) => volume.write_to(w),
+            (Self::Speaker { distance, .. }, i) => distance[i - 3].write_to(w),
             (Self::Capybara { collisions }, _) => collisions.write_to(w),
             (Self::Camera { label, .. }, 0) => w.write_string(Some(label)),
             // RoomReaderWriters.WriteRoomIdentifier with MainCoords.
@@ -207,14 +207,19 @@ impl Kind {
         }
     }
 }
+/// The SpeakerToy prefab.
+const SPEAKER: Kind = Kind::Speaker { controller: 0, spatial: true, volume: 1., distance: [1., 15.] };
 /// First SyncVar bit of the classes derived from AdminToyBase.
 const DERIVED: usize = 5;
 
 /// AdminToyBase.
+#[derive(Clone)]
 pub(crate) struct Toy {
     pub position: Vec3,
     pub rotation: [f32; 4],
     pub scale: Vec3,
+    /// MovementSmoothing.
+    pub smoothing: u8,
     pub kind: Kind,
 }
 impl Behaviour for Toy {
@@ -234,8 +239,8 @@ impl Behaviour for Toy {
                 Ok(())
             }
             2 => self.scale.write_to(w),
-            // MovementSmoothing and IsStatic.
-            3 => 0u8.write_to(w),
+            3 => self.smoothing.write_to(w),
+            // IsStatic.
             _ => false.write_to(w),
         })?;
         let fields = ((1 << self.kind.vars()) - 1) << DERIVED;
@@ -393,7 +398,7 @@ impl World {
                 (kind, camera)
             }
             "LightSourceToy" => (Kind::Light(LIGHT_VARS), Pose::from_parts(camera.translation, Rotation::identity())),
-            "SpeakerToy" => (Kind::Speaker, Pose::from_parts(camera.translation, Rotation::identity())),
+            "SpeakerToy" => (SPEAKER, Pose::from_parts(camera.translation, Rotation::identity())),
             "ShootingTarget" => {
                 let turn = ((yaw.rem_euclid(360.) + 90.) / 10.).round_ties_even() * 10.;
                 let placed = ground(position - forward).map(|p| Pose::from_parts(p.into(), upright(turn)));
@@ -415,14 +420,7 @@ impl World {
             }
             "Scp079CameraToy" => {
                 scale = number(args.first(), 1.);
-                let (id, room) = self.layout.add_camera(camera.translation.vector.into(), prefab.label.as_deref()?);
-                let kind = Kind::Camera {
-                    label: prefab.label.clone()?,
-                    room: Some(crate::layout::room_coords(self.layout.room_info(room).1)),
-                    constraints: prefab.constraints?,
-                    id,
-                };
-                (kind, camera)
+                (self.camera_toy(prefab, camera.translation.vector.into(), prefab.label.clone()?)?, camera)
             }
             "TextToy" => {
                 let format = (!args.is_empty()).then(|| args.join(" "));
@@ -443,6 +441,79 @@ impl World {
         Some(net)
     }
 
+    fn camera_toy(&mut self, prefab: &Prefab, position: Vec3, label: String) -> Option<Kind> {
+        let constraints = prefab.constraints?;
+        let (id, room) = self.layout.add_camera(position, label.clone().into());
+        let room = Some(crate::layout::room_coords(self.layout.room_info(room).1));
+        Some(Kind::Camera { label, room, constraints, id })
+    }
+
+    pub(crate) fn toy(&self, net: u32) -> Option<&Toy> {
+        self.toys.live.get(&net)?;
+        self.get(net, 0)
+    }
+    /// CommandName of a toy.
+    pub(crate) fn toy_name(&self, net: u32) -> Option<&'static str> {
+        self.toys.live.get(&net).map(|t| command_name(t.asset))
+    }
+    pub(crate) fn toy_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.toys.live.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+    /// Places a toy without an admin, by its CommandName.
+    pub(crate) fn place_toy(&mut self, srv: &mut Server, name: &str, kind: Kind, pose: Pose, scale: Vec3) -> Option<u32> {
+        let asset = ORDER.into_iter().find(|&a| command_name(a) == name)?;
+        let kind = match kind {
+            Kind::Camera { label, .. } => self.camera_toy(&data().toys[&asset], pose.translation.vector.into(), label)?,
+            kind => kind,
+        };
+        self.spawn_toy(srv, self.host.unwrap_or_default(), asset, kind, pose, scale)
+    }
+    /// Changes the SyncVars of a toy, and its colliders and camera with them.
+    pub(crate) fn change_toy(&mut self, srv: &mut Server, net: u32, change: impl FnOnce(&mut Toy)) {
+        let Some(old) = self.toy(net).cloned() else { return };
+        let mut new = old.clone();
+        change(&mut new);
+        if std::mem::discriminant(&old.kind) != std::mem::discriminant(&new.kind) {
+            return;
+        }
+        let wire = |kind: &Kind, i| {
+            let mut w = NetworkWriter::new();
+            kind.write(i, &mut w).is_ok().then(|| w.as_slice().to_vec())
+        };
+        let mut dirty = u64::from(old.position != new.position)
+            | u64::from(old.rotation != new.rotation) << 1
+            | u64::from(old.scale != new.scale) << 2
+            | u64::from(old.smoothing != new.smoothing) << 3;
+        for i in 0..new.kind.vars() as usize {
+            dirty |= u64::from(wire(&old.kind, i) != wire(&new.kind, i)) << (DERIVED + i);
+        }
+        if dirty == 0 {
+            return;
+        }
+        let pose = Pose::from_parts(new.position.into(), crate::inventory::pickups::quaternion(new.rotation));
+        let Some(live) = self.toys.live.get_mut(&net) else { return };
+        live.pose = pose;
+        let (asset, handles) = (live.asset, std::mem::take(&mut live.handles));
+        let shapes = (new.scale, &new.kind) != (old.scale, &old.kind);
+        if !handles.is_empty() || shapes {
+            self.layout.scene.remove(&handles);
+            let (shapes, interactable) = self.toy_shapes(&data().toys[&asset], &new.kind, pose, new.scale);
+            let handles = self.layout.scene.insert_shapes(shapes, interactable);
+            if let Some(live) = self.toys.live.get_mut(&net) {
+                live.handles = handles;
+            }
+        }
+        if let Kind::Camera { id, label, .. } = &new.kind {
+            self.layout.change_camera(*id, new.position, label);
+        }
+        if let Some(identity) = srv.identity_mut(net) {
+            (identity.position, identity.rotation, identity.scale) = (new.position, new.rotation, new.scale);
+        }
+        *self.edit::<Toy>(net, 0, dirty) = new;
+    }
+
     /// SSPrimitiveSpawnerExample.SpawnPrimitive: the SyncVars change after the
     /// toy has spawned with its defaults.
     pub(crate) fn spawn_primitive(
@@ -454,17 +525,9 @@ impl World {
         flags: u8,
         scale: Vec3,
     ) -> Option<u32> {
-        const SCALE: u64 = 1 << 2;
         let net = self.spawn_admin_toy(srv, admin, PRIMITIVE, &[])?;
         let kind = Kind::Primitive { shape, color, flags };
-        let toy = self.toys.live.get_mut(&net)?;
-        let (old, pose) = (std::mem::take(&mut toy.handles), toy.pose);
-        self.layout.scene.remove(&old);
-        let (shapes, interactable) = self.toy_shapes(&data().toys[&PRIMITIVE], &kind, pose, scale);
-        self.toys.live.get_mut(&net)?.handles = self.layout.scene.insert_shapes(shapes, interactable);
-        let toy = self.edit::<Toy>(net, 0, 7 << DERIVED | SCALE);
-        (toy.kind, toy.scale) = (kind, scale);
-        srv.identity_mut(net)?.scale = scale;
+        self.change_toy(srv, net, |toy| (toy.kind, toy.scale) = (kind, scale));
         Some(net)
     }
     /// SSLightSpawnerExample.SpawnLight.
@@ -488,7 +551,7 @@ impl World {
         let (shapes, interactable) = self.toy_shapes(prefab, &kind, pose, scale);
         let handles = self.layout.scene.insert_shapes(shapes, interactable);
         let (position, rotation) = (pose.translation.vector.into(), pose.rotation.coords.into());
-        self.layout.pending = Some(vec![Component::new(Toy { position, rotation, scale, kind })]);
+        self.layout.pending = Some(vec![Component::new(Toy { position, rotation, scale, smoothing: 0, kind })]);
         let mut identity = Identity::new(asset, 0, meta)
             .with_transform(position, rotation)
             .named(format!("{}(Clone)", prefab.name));
@@ -639,6 +702,10 @@ impl World {
         let Some((attacker, position)) = attacker.and_then(|id| Some((id, srv.identity(id)?.position))) else {
             return false;
         };
+        let (player, toy) = (Player(attacker), api::Toy(net));
+        let asked = ask!(self, srv, ShootingTargetDamaging { player, toy, amount: handler.damage });
+        let Some(amount) = asked.map(|e| e.amount) else { return false };
+        let handler = &DamageHandler { damage: amount, ..handler.clone() };
         let mut w = NetworkWriter::new();
         w.write_f32(handler.damage);
         w.write_f32((Vector::from(position) - center).norm());
@@ -651,6 +718,7 @@ impl World {
                 srv.send_target_rpc(Some(session.conn), net, 0, hash, w.as_slice(), RELIABLE);
             }
         }
+        tell!(self, srv, ShootingTargetDamaged { player, toy, amount });
         true
     }
 
@@ -671,8 +739,12 @@ impl World {
         match self.get::<Toy>(net, 0).map(|t| t.kind.clone()) {
             Some(Kind::Interactable { duration, .. }) => {
                 // `!(InteractionDuration > 0f)`, true for NaN.
-                if duration.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
+                let (player, toy) = (Player(id), api::Toy(net));
+                if duration.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater)
+                    && allowed!(self, srv, PlayerInteractingToy { player, toy })
+                {
                     self.toy_event(srv, id, net, "OnInteraction");
+                    tell!(self, srv, PlayerInteractedToy { player, toy });
                 }
             }
             Some(Kind::Target { sync }) if self.sessions[&id].permissions & (1 << FACILITY_MANAGEMENT) != 0 => {

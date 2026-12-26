@@ -14,6 +14,7 @@ use rapier3d::{
 };
 use sl_core::Server;
 use sl_mirror::{NetworkBehaviourRef, NetworkReader, NetworkWriter, WireWrite};
+use sl_plugin::api::{Door, Player};
 use Scp096State::*;
 
 /// Scp096ChargeAbility.DamageObjects.
@@ -192,20 +193,23 @@ impl World {
         self.sync_096(srv, id, 8);
     }
 
-    fn add_096_target(&mut self, srv: &mut Server, id: u32, target: u32) {
-        let Some(m) = self.movement.motors.get_mut(&id) else {
-            return;
-        };
-        let rage = &mut m.rage;
-        if rage.has_target(target) {
+    /// `looking` is whether the target looked at the face, not hurt it.
+    fn add_096_target(&mut self, srv: &mut Server, id: u32, target: u32, looking: bool) {
+        if self.movement.motors.get(&id).is_none_or(|m| m.rage.has_target(target)) {
             return;
         }
+        let (player, hub) = (Player(id), Player(target));
+        if !allowed!(self, srv, Scp096AddingTarget { player, target: hub, looking }) {
+            return;
+        }
+        let rage = &mut self.movement.motors.get_mut(&id).unwrap().rage;
         rage.targets.push(target);
         rage.dirty = true;
         rage.extend(3.);
         self.inventory.gifts.enraged(target, srv.local_time());
         self.sync_096(srv, id, 6);
         self.enable_rage_input(srv, id);
+        tell!(self, srv, Scp096AddedTarget { player, target: hub, looking });
     }
 
     /// OnTargetAttacked also refreshes input for an existing target.
@@ -218,7 +222,7 @@ impl World {
         {
             return;
         }
-        self.add_096_target(srv, id, target);
+        self.add_096_target(srv, id, target, false);
         self.enable_rage_input(srv, id);
     }
 
@@ -266,7 +270,7 @@ impl World {
                     .rage
                     .remove_target(other);
             } else if state != Charging && self.observed(srv, face, other) {
-                self.add_096_target(srv, id, other);
+                self.add_096_target(srv, id, other, true);
             }
         }
         if std::mem::take(&mut self.movement.motors.get_mut(&id).unwrap().rage.dirty) {
@@ -293,16 +297,37 @@ impl World {
             return;
         };
         let now = srv.local_time();
+        let player = Player(id);
+        let mut seconds = 20.;
+        match (index, m.effects.scp096) {
+            (8, Calm | TryingNotToCry) if !m.rage.activation.is_ready(now) => {
+                let Some(asked) = ask!(self, srv, Scp096Enraging { player, seconds }) else {
+                    return;
+                };
+                seconds = crate::plugins::finite(asked.seconds).max(0.);
+            }
+            (5, Enraged)
+                if !m.rage.attacking
+                    && m.rage.cooldown.is_ready(now)
+                    && !allowed!(self, srv, Scp096Charging { player }) =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        let m = self.movement.motors.get_mut(&id).unwrap();
         let rage = &mut m.rage;
+        let mut enraged = false;
         match (index, m.effects.scp096) {
             // CanStartCycle only checks the Docile rage state; Try Not To Cry
             // fails its next ServerValidate once the rage changes.
             (8, Calm | TryingNotToCry) if !rage.activation.is_ready(now) => {
                 rage.transition = 6.1;
-                rage.remaining = 20.;
-                rage.total = 20.;
+                rage.remaining = seconds;
+                rage.total = seconds;
                 rage.extend(rage.targets.len().saturating_sub(3) as f32);
                 m.effects.scp096 = Distressed;
+                enraged = true;
             }
             (8, Enraged | Charging | PryingGate) => {
                 rage.remaining = 0.;
@@ -329,6 +354,11 @@ impl World {
         }
         self.sync_096(srv, id, 1);
         self.sync_096(srv, id, if index == 5 { 5 } else { 6 });
+        if enraged {
+            tell!(self, srv, Scp096Enraged { player, seconds });
+        } else if index == 5 {
+            tell!(self, srv, Scp096Charged { player });
+        }
     }
 
     fn clamp_rage_shield(&mut self, srv: &mut Server, id: u32) {
@@ -420,10 +450,15 @@ impl World {
             (_, true) => (60., 2.5),
             (_, false) => return 0,
         };
+        let (player, hub) = (Player(id), Player(victim));
+        if !allowed!(self, srv, Scp096Attacking { player, target: hub }) {
+            return 0;
+        }
         let h = DamageHandler::new(Kind::Scp096(attack), amount, self.footprint(id));
         if !self.deal_damage(srv, victim, h) {
             return 0;
         }
+        tell!(self, srv, Scp096Attacked { player, target: hub });
         if self.is_dead(victim) {
             return 12;
         }
@@ -484,12 +519,12 @@ impl World {
         // Scp096HitHandler.CheckDoorHit: door hits only feed the HitResult
         // property, so they add neither a hitmarker nor attack audio.
         let hit = self.leaves_in_box(center.into(), hitbox.extents, rotation);
-        self.damage_096_doors(id, hit, CHARGE_DOOR_DAMAGE, true);
+        self.damage_096_doors(srv, id, hit, CHARGE_DOOR_DAMAGE, true);
         let panes = self.layout.scene.overlap_glass(
             &rapier3d::prelude::Isometry::from_parts(center.into(), rotation),
             &rapier3d::prelude::Cuboid::new(hitbox.extents.into()),
         );
-        result |= self.strike_096_windows(id, camera, panes, CHARGE_WINDOW_DAMAGE, true);
+        result |= self.strike_096_windows(srv, id, camera, panes, CHARGE_WINDOW_DAMAGE, true);
         if result != 0 {
             self.hitmarker(srv, id, true);
             self.movement.motors.get_mut(&id).unwrap().rage.audio = result;
@@ -539,9 +574,9 @@ impl World {
         // Scp096HitHandler.CheckDoorHit for the attack sphere.
         let center = melee.camera + melee.rotation * Vector::z() * SPHERE_OFFSET;
         let hit = self.leaves_in_sphere(center.into(), SPHERE_RADIUS);
-        self.damage_096_doors(id, hit, SLAP_DOOR_DAMAGE, false);
+        self.damage_096_doors(srv, id, hit, SLAP_DOOR_DAMAGE, false);
         let panes = self.layout.scene.glass_in_sphere(center, SPHERE_RADIUS);
-        result |= self.strike_096_windows(id, melee.camera, panes, SLAP_WINDOW_DAMAGE, false);
+        result |= self.strike_096_windows(srv, id, melee.camera, panes, SLAP_WINDOW_DAMAGE, false);
         let rage = &mut self.movement.motors.get_mut(&id).unwrap().rage;
         rage.hit_result = result;
         rage.audio = result;
@@ -560,6 +595,7 @@ impl World {
     /// sight ignores the Glass layer. Returns Scp096HitResult.Window.
     fn strike_096_windows(
         &mut self,
+        srv: &mut Server,
         id: u32,
         camera: Vector<f32>,
         panes: Vec<geometry::glass::Pane>,
@@ -583,7 +619,7 @@ impl World {
             }
             hits.push(net);
             let attacker = self.footprint(id);
-            if self.damage_window(pane.window, damage, Some(&attacker)) {
+            if self.damage_window(srv, pane.window, damage, Some(&attacker)) {
                 result = 1;
             }
         }
@@ -592,7 +628,7 @@ impl World {
 
     /// Scp096HitHandler.CheckDoorHit: every IDamageableDoor once per handler
     /// clear. Fully open breakable doors are skipped after being recorded.
-    fn damage_096_doors(&mut self, id: u32, hit: Vec<usize>, damage: f32, charge: bool) {
+    fn damage_096_doors(&mut self, srv: &mut Server, id: u32, hit: Vec<usize>, damage: f32, charge: bool) {
         for door in hit {
             if charge {
                 let hits = &mut self.movement.motors.get_mut(&id).unwrap().rage.door_hits;
@@ -605,7 +641,7 @@ impl World {
             if self.doors.list[door].kind == doors::Kind::Breakable && self.doors.exact(door) == 1. {
                 continue;
             }
-            self.damage_door(door, damage, doors::damage::SCP_096, Some(id));
+            self.damage_door(srv, door, damage, doors::damage::SCP_096, Some(id));
         }
     }
 
@@ -643,7 +679,8 @@ impl World {
         if (self.doors.list[door].position.coords - position).norm_squared() > PRY_MAX_DIS_SQR {
             return;
         }
-        if !self.try_pry_gate(srv, door, id) {
+        let (player, gate) = (Player(id), Door(door as u32));
+        if !allowed!(self, srv, Scp096PryingGate { player, door: gate }) || !self.try_pry_gate(srv, door, id) {
             return;
         }
         let m = self.movement.motors.get_mut(&id).unwrap();
@@ -656,6 +693,7 @@ impl World {
         m.effects.scp096 = PryingGate;
         self.sync_096(srv, id, 7);
         self.sync_096(srv, id, 1);
+        tell!(self, srv, Scp096PriedGate { player, door: gate });
     }
 
     /// Scp096PrygateAbility.Update: Scp096HitHandler.DamageSphere at the gate.
@@ -731,10 +769,13 @@ impl World {
         })();
         self.movement.motors.get_mut(&id).unwrap().rage.cry = claim;
         let valid = self.validate_cry(srv, id);
-        let m = self.movement.motors.get_mut(&id).unwrap();
-        if valid && m.effects.scp096 == Calm {
-            m.effects.scp096 = TryingNotToCry;
-            self.sync_096(srv, id, 1);
+        if valid && self.movement.motors[&id].effects.scp096 == Calm {
+            let player = Player(id);
+            if allowed!(self, srv, Scp096TryingNotToCry { player }) {
+                self.movement.motors.get_mut(&id).unwrap().effects.scp096 = TryingNotToCry;
+                self.sync_096(srv, id, 1);
+                tell!(self, srv, Scp096TriedNotToCry { player });
+            }
         } else if !valid {
             self.stop_crying(srv, id);
         }
@@ -748,6 +789,7 @@ impl World {
         if m.effects.scp096 == TryingNotToCry {
             m.effects.scp096 = Calm;
             self.sync_096(srv, id, 1);
+            tell!(self, srv, Scp096StartedCrying { player: Player(id) });
         }
     }
 
@@ -893,6 +935,24 @@ mod tests {
         l.server.identity_mut(other).unwrap().position = [1., 0., 4.];
         l.drain();
         l
+    }
+
+    #[tokio::test]
+    async fn plugins_follow_the_rage() {
+        use sl_plugin::{events::Scp096ChangedState, types::Scp096State};
+        let mut l = setup().await;
+        let id = l.players[0];
+        let spy = crate::plugins::tests::Spy::new(&mut l);
+        let frame = |l: &mut Lobby, seconds: f32| {
+            l.world.tick_096(&mut l.server, id, seconds, &l.players);
+            l.world.update_plugins(&mut l.server, seconds);
+            spy.took::<Scp096ChangedState>().into_iter().map(|e| e.state).collect::<Vec<_>>()
+        };
+        assert_eq!(frame(&mut l, 0.01), []);
+        input(&mut l, 8, vec![]);
+        assert_eq!(frame(&mut l, 0.01), [Scp096State::Distressed]);
+        assert_eq!(frame(&mut l, 0.01), []);
+        assert_eq!(frame(&mut l, 6.11), [Scp096State::Enraged]);
     }
 
     #[tokio::test]

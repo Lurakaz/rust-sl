@@ -174,7 +174,7 @@ impl MicroHids {
         };
         &mut self.cycles[i]
     }
-    fn energy(&self, serial: u16) -> f32 {
+    pub(crate) fn energy(&self, serial: u16) -> f32 {
         self.energy.iter().find(|e| e.0 == serial).map_or(1., |e| e.1)
     }
     fn modifier(&self, serial: u16) -> SpeedModifier {
@@ -350,7 +350,7 @@ impl World {
         match index {
             module::INPUT => held.input = data.first().copied().unwrap_or(held.input),
             module::BACKTRACKER => held.backtrack = Some((now, data.to_vec())),
-            module::INSPECTOR if !usage_blocked => {
+            module::INSPECTOR if !usage_blocked && self.may_inspect(srv, id, serial) => {
                 self.micro_rpc(srv, serial, module::INSPECTOR, &[INSPECT_REQUESTED]);
             }
             _ => {}
@@ -687,7 +687,7 @@ impl World {
         if !panes.is_empty() {
             let attacker = self.footprint(owner);
             for pane in panes {
-                if self.damage_window(pane.window, settings.damage * dt, Some(&attacker)) {
+                if self.damage_window(srv, pane.window, settings.damage * dt, Some(&attacker)) {
                     self.sized_hitmarker(srv, owner, HITMARKER_SIZE, true);
                 }
             }
@@ -755,7 +755,7 @@ impl World {
                 !self.layout.scene.obstructed(position, end, ATTACK)
             });
             if visible {
-                self.damage_door(door, EXPLOSION_DOOR_DAMAGE, crate::layout::doors::damage::GRENADE, Some(owner));
+                self.damage_door(srv, door, EXPLOSION_DOOR_DAMAGE, crate::layout::doors::damage::GRENADE, Some(owner));
             }
         }
         let Some(room) = self.layout.room_at(position) else {

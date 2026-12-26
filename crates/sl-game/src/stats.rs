@@ -569,6 +569,9 @@ impl World {
             w.write_u32(id);
             self.send_to_ready(srv, w.as_slice());
         }
+        if new <= 0. && prev > 0. && role.team() == crate::roles::Team::Scps {
+            tell!(self, srv, HumeShieldBroken { player: sl_plugin::api::Player(id) });
+        }
     }
     /// NetworkServer.SendToReady for every ready, observed connection.
     pub(crate) fn send_to_ready(&self, srv: &mut Server, bytes: &[u8]) {

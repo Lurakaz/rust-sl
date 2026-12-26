@@ -179,7 +179,7 @@ mod tests {
             l.set_role(id, Role::ClassD);
             l.server.identity_mut(id).unwrap().position = at;
         }
-        l.world.force_round_start(&l.server);
+        l.world.force_round_start(&mut l.server);
         let net = l.world.holidays.cake.as_ref().unwrap().net;
         (l, net, room)
     }

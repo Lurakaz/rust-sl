@@ -11,6 +11,7 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::NetworkReader;
+use sl_plugin::api::Player;
 use std::sync::OnceLock;
 
 pub(super) const ATTACK: &str = "Scp106Attack";
@@ -142,6 +143,10 @@ impl World {
         let traumatized = effect(self, MovementEffect::Traumatized);
         let corroding = self.effect(target, crate::pocket::CORRODING) != 0;
         let attacker = self.footprint(id);
+        let (player, hub) = (Player(id), Player(target));
+        if !allowed!(self, srv, Scp106Attacking { player, target: hub }) {
+            return;
+        }
         if traumatized {
             let handler = DamageHandler::scp(attacker, KILL, translations::POCKET_DECAY);
             if self.deal_damage(srv, target, handler) {
@@ -149,6 +154,7 @@ impl World {
                 self.scp106_cooldown(srv, id, HIT_COOLDOWN);
                 self.scp106_reduce_sinkhole(srv, id);
                 self.sized_hitmarker(srv, id, 1., true);
+                tell!(self, srv, Scp106Attacked { player, target: hub });
             }
             return;
         }
@@ -165,7 +171,10 @@ impl World {
             {
                 return;
             }
-            self.enable_pocket_corroding(target);
+            if allowed!(self, srv, Scp106Teleporting { player, target: hub }) {
+                self.enable_pocket_corroding(target);
+                tell!(self, srv, Scp106Teleported { player, target: hub });
+            }
             // Scp106Attack.OnPlayerTeleported: TerminationRewards treats the
             // capture as a PocketDecay ScpDamageHandler termination.
             let handler = DamageHandler::scp(self.footprint(id), KILL, translations::POCKET_DECAY);
@@ -176,6 +185,7 @@ impl World {
         self.scp106_cooldown(srv, id, HIT_COOLDOWN);
         self.scp106_reduce_sinkhole(srv, id);
         self.sized_hitmarker(srv, id, 1., true);
+        tell!(self, srv, Scp106Attacked { player, target: hub });
     }
 }
 

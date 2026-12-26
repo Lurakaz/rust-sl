@@ -13,6 +13,7 @@ use rapier3d::prelude::Point;
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkReader};
+use sl_plugin::api::{self, Player};
 
 const DENIED: &str = "System.Void MapGeneration.Distributors.GeneratorBase::RpcDenied(Interactables.Interobjects.DoorUtils.DoorPermissionFlags)";
 const UNLOCKED: u8 = 2;
@@ -59,6 +60,18 @@ pub(super) struct Controller {
     forced: bool,
     /// EmergencyGenerator._wasActivated.
     was_activated: bool,
+}
+
+/// What a generator is doing, for plugins.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Status {
+    pub net: u32,
+    pub unlocked: bool,
+    pub open: bool,
+    pub activating: bool,
+    pub engaged: bool,
+    /// The seconds to go.
+    pub left: f32,
 }
 
 impl Generator {
@@ -194,8 +207,22 @@ impl World {
         if now < g.unlock_after || (collider != 0 && g.flags & OPEN == 0) {
             return true;
         }
+        let (by, generator, lever) = (Player(player), api::Generator(i as u32), collider == 1);
+        if !allowed!(self, srv, PlayerInteractingGenerator { player: by, generator, lever }) {
+            return true;
+        }
+        let before = self.layout.generators[i].flags;
+        let g = &self.layout.generators[i];
         let delay = match collider {
             0 if g.flags & UNLOCKED != 0 => {
+                let allowed = if g.flags & OPEN == 0 {
+                    allowed!(self, srv, PlayerOpeningGenerator { player: by, generator })
+                } else {
+                    allowed!(self, srv, PlayerClosingGenerator { player: by, generator })
+                };
+                if !allowed {
+                    return true;
+                }
                 let g = &mut self.layout.generators[i];
                 g.flags ^= OPEN;
                 g.config.toggle
@@ -212,6 +239,8 @@ impl World {
                 if !ok && now < g.deny_after {
                     return true;
                 }
+                let asked = ask!(self, srv, PlayerUnlockingGenerator { player: by, generator, can_open: ok });
+                let Some(ok) = asked.map(|e| e.can_open) else { return true };
                 // Scp079Generator RequesterLogSignature.
                 let signature = "GEN_EMERGENCY_POWER_STATION".into();
                 self.permission_used(srv, callback, ok, &Requester { required: policy.required, signature });
@@ -238,7 +267,15 @@ impl World {
                 if !g.can_switch(scp, self.warhead.detonated) {
                     return true;
                 }
-                let activator = if g.flags & ACTIVATING == 0 {
+                let allowed = if g.flags & ACTIVATING == 0 {
+                    allowed!(self, srv, PlayerActivatingGenerator { player: by, generator })
+                } else {
+                    allowed!(self, srv, PlayerDeactivatingGenerator { player: by, generator })
+                };
+                if !allowed {
+                    return true;
+                }
+                let activator = if self.layout.generators[i].flags & ACTIVATING == 0 {
                     self.footprint(player)
                 } else {
                     Footprint::default()
@@ -254,7 +291,63 @@ impl World {
         self.layout.generators[i].unlock_after = now + f64::from(delay);
         self.sync_generator(i, None);
         self.emergency_activating(i);
+        let flags = self.layout.generators[i].flags;
+        match (before ^ flags, flags) {
+            (UNLOCKED, _) => tell!(self, srv, PlayerUnlockedGenerator { player: by, generator }),
+            (OPEN, f) if f & OPEN != 0 => tell!(self, srv, PlayerOpenedGenerator { player: by, generator }),
+            (OPEN, _) => tell!(self, srv, PlayerClosedGenerator { player: by, generator }),
+            (ACTIVATING, f) if f & ACTIVATING != 0 => tell!(self, srv, PlayerActivatedGenerator { player: by, generator }),
+            (ACTIVATING, _) => tell!(self, srv, PlayerDeactivatedGenerator { player: by, generator }),
+            _ => {}
+        }
+        tell!(self, srv, PlayerInteractedGenerator { player: by, generator, lever });
         true
+    }
+
+    pub(crate) fn generator_count(&self) -> usize {
+        self.layout.generators.len()
+    }
+    pub(crate) fn generator(&self, i: usize) -> Status {
+        let g = &self.layout.generators[i];
+        let on = |flag| g.flags & flag != 0;
+        Status {
+            net: g.net,
+            unlocked: on(UNLOCKED),
+            open: on(OPEN),
+            activating: on(ACTIVATING),
+            engaged: on(ENGAGED),
+            left: if on(ENGAGED) { 0. } else { (g.total - g.current).max(0.) },
+        }
+    }
+    /// Changes the state of a generator without anybody at its panel.
+    pub(crate) fn change_generator(&mut self, srv: &Server, i: usize, change: impl FnOnce(&mut Status)) {
+        let old = self.generator(i);
+        let mut new = old;
+        change(&mut new);
+        if old.engaged {
+            return;
+        }
+        let g = &mut self.layout.generators[i];
+        for (flag, on) in [(UNLOCKED, new.unlocked), (OPEN, new.open), (ACTIVATING, new.activating)] {
+            g.flags = if on { g.flags | flag } else { g.flags & !flag };
+        }
+        if old.activating != new.activating {
+            g.lever_at = srv.local_time();
+            g.last_activator = Footprint::default();
+        }
+        if old.left != new.left {
+            g.current = (g.total - new.left).clamp(0., g.total);
+        }
+        self.sync_generator(i, None);
+        self.emergency_activating(i);
+    }
+    /// Lets the next frame engage a generator.
+    pub(crate) fn finish_generator(&mut self, i: usize) {
+        let g = &mut self.layout.generators[i];
+        g.flags |= ACTIVATING;
+        (g.current, g.lever_at) = (g.total, f64::NEG_INFINITY);
+        self.sync_generator(i, None);
+        self.emergency_activating(i);
     }
 
     /// EmergencyGenerator.Activating setter: the first activation is announced.
@@ -314,6 +407,14 @@ impl World {
     pub(crate) fn update_generators(&mut self, srv: &mut Server, dt: f32) {
         for i in 0..self.layout.generators.len() {
             let (remaining, engaged) = self.layout.generators[i].advance(srv.local_time(), dt);
+            let generator = api::Generator(i as u32);
+            let engaged = engaged && {
+                let allowed = allowed!(self, srv, GeneratorEngaging { generator });
+                if !allowed {
+                    self.layout.generators[i].flags &= !(ENGAGED | ACTIVATING);
+                }
+                allowed
+            };
             self.sync_generator(i, remaining);
             self.emergency_activating(i);
             if !engaged {
@@ -326,6 +427,7 @@ impl World {
             if self.layout.generators[i].emergency.is_some() {
                 self.engage_emergency(srv, i);
             }
+            tell!(self, srv, GeneratorEngaged { generator });
         }
     }
 
@@ -467,6 +569,50 @@ mod tests {
             assert!(d.vars.target);
             assert_eq!(d.vars.locks & lock::SPECIAL_DOOR_FEATURE, 0);
         }
+    }
+
+    #[tokio::test]
+    async fn plugins_decide_who_uses_the_door_and_the_lever() {
+        use crate::plugins::tests::Spy;
+        use sl_plugin::events::*;
+        let mut l = Lobby::new(1, Default::default()).await;
+        let id = l.players[0];
+        l.world.generate_layout(&mut l.server, 1);
+        l.set_role(id, Role::ClassD);
+        l.world.layout.structures.started -= 1.;
+        l.world.update_structures(&mut l.server);
+        let spy = Spy::new(&mut l);
+        let i = l.world.layout.generators.iter().position(|g| g.emergency.is_none()).unwrap();
+        let press = |l: &mut Lobby, collider: u8| {
+            let g = &mut l.world.layout.generators[i];
+            (g.unlock_after, g.deny_after) = (0., 0.);
+            let (net, point) = (g.net, g.points.iter().rev().find(|p| p.0 == collider).unwrap().1);
+            l.server.identity_mut(id).unwrap().position = point;
+            l.interact(id, net, collider);
+            l.world.layout.generators[i].flags
+        };
+        let (player, generator) = (Player(id), api::Generator(i as u32));
+        spy.on(|e: &mut PlayerUnlockingGenerator| e.can_open = true);
+        assert_eq!(press(&mut l, 0), UNLOCKED);
+        assert_eq!(press(&mut l, 0), UNLOCKED | OPEN);
+        assert_eq!(press(&mut l, 1), UNLOCKED | OPEN | ACTIVATING);
+
+        spy.on(|e: &mut PlayerDeactivatingGenerator| e.cancel());
+        assert_eq!(press(&mut l, 1), UNLOCKED | OPEN | ACTIVATING);
+        assert!(spy.took::<PlayerDeactivatedGenerator>().is_empty());
+        spy.on(|_: &mut PlayerDeactivatingGenerator| {});
+        assert_eq!(press(&mut l, 1), UNLOCKED | OPEN);
+        let e = spy.took::<PlayerDeactivatedGenerator>();
+        assert_eq!((e.len(), e[0].player, e[0].generator), (1, player, generator));
+
+        spy.on(|e: &mut PlayerClosingGenerator| e.cancel());
+        assert_eq!(press(&mut l, 0), UNLOCKED | OPEN);
+        assert!(spy.took::<PlayerClosedGenerator>().is_empty());
+        spy.on(|_: &mut PlayerClosingGenerator| {});
+        assert_eq!(press(&mut l, 0), UNLOCKED);
+        assert_eq!(spy.took::<PlayerClosedGenerator>()[0].generator, generator);
+        spy.on(|e: &mut PlayerInteractingGenerator| e.cancel());
+        assert_eq!(press(&mut l, 0), UNLOCKED);
     }
 
     #[tokio::test]

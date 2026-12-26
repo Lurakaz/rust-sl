@@ -446,7 +446,13 @@ impl Equipped {
             PUMP if primary => self.enqueue(c, data, 0, 0),
             DOUBLE if primary => self.double_command(c, data),
             DISRUPTOR if primary => self.disruptor_command(c, data),
-            ADS => self.aim = first.is_some_and(|b| b != 0),
+            ADS => {
+                let aiming = first.is_some_and(|b| b != 0);
+                if std::mem::replace(&mut self.aim, aiming) != aiming {
+                    let (player, item, _) = c.handles();
+                    tell!(c.world, c.srv, PlayerAimed { player, item, aiming });
+                }
+            }
             RELOAD | RELOAD_TOGGLE | RELOAD_CLIP => {
                 if let Some(header) = first {
                     self.reload_command(c, module, header);
@@ -454,7 +460,7 @@ impl Equipped {
             }
             ROULETTE => self.spin(c),
             INSPECTOR => {
-                if self.can_inspect(c) {
+                if self.can_inspect(c) && c.world.may_inspect(c.srv, c.id, c.serial) {
                     self.set_inspecting(c, true);
                 }
             }
@@ -515,7 +521,15 @@ impl Equipped {
             return;
         }
         let unload = header == 1;
-        if !self.validate(c, unload) || self.busy(c, "").is_some() {
+        let (player, item, _) = c.handles();
+        let ready = self.validate(c, unload) && self.busy(c, "").is_none();
+        let allowed = ready
+            && if unload {
+                allowed!(c.world, c.srv, PlayerUnloading { player, item })
+            } else {
+                allowed!(c.world, c.srv, PlayerReloading { player, item })
+            };
+        if !allowed {
             c.private(module, &[3]);
             if !self.reloading && !self.unloading {
                 c.send(module, &[2]);
@@ -560,6 +574,13 @@ impl Equipped {
     fn stop_reload(&mut self, c: &mut Ctx) {
         let mut modules = c.def.modules.iter();
         if let Some(module) = modules.find(|m| matches!(m.as_str(), RELOAD | RELOAD_TOGGLE | RELOAD_CLIP)) {
+            let (player, item, _) = c.handles();
+            if self.reloading {
+                tell!(c.world, c.srv, PlayerReloaded { player, item });
+            }
+            if self.unloading {
+                tell!(c.world, c.srv, PlayerUnloaded { player, item });
+            }
             c.send(module, &[2]);
             self.reload_stopped(module);
         }
@@ -849,15 +870,23 @@ impl Equipped {
                 gun.flags & 15
             };
             if count > 0 {
+                if !c.may_shoot() {
+                    return;
+                }
                 if c.world.shot_valid(&request.shot) {
                     self.shoot(c, &request.shot, count);
                 }
+                c.tell_shot();
             } else {
+                if !c.may_dry_fire() {
+                    return;
+                }
                 c.edit().flags &= !COCKED;
                 self.fire_animation("DryFire");
                 c.play_dry();
                 c.resync_action();
                 c.send(AUTO, &[4]);
+                c.tell_dry_fired();
             }
             if c.held() {
                 c.response(request);

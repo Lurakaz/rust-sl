@@ -208,7 +208,7 @@ impl World {
             }
         }
         if !hit {
-            hit = attack.strike_window(self, id, OFFSET, RADIUS, DAMAGE);
+            hit = attack.strike_window(self, srv, id, OFFSET, RADIUS, DAMAGE);
         }
         if hit {
             self.sized_hitmarker(srv, id, 1., true);

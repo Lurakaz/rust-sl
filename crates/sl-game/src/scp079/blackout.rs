@@ -2,6 +2,11 @@
 //! and Scp079LandlinePhoneAbility.
 use super::{NetworkReader, Recipients, Role, Server, World};
 use crate::roles::Team;
+use sl_plugin::{
+    api::{Player, Room},
+    math::Vec3,
+    types::{FacilityZone, PingType},
+};
 use std::collections::VecDeque;
 
 pub(super) const BLACKOUT_ROOM: &str = "Scp079BlackoutRoomAbility";
@@ -136,9 +141,16 @@ impl World {
                 && pc.blackouts.active(now) < capacity
                 && aux >= cost
         });
-        let successful = match controller.filter(|_| ready && !lost) {
+        let player = Player(id);
+        let mut dark = None;
+        let controller = controller.filter(|&i| {
+            let room = Room(self.light_info(i).1 as u32);
+            ready && !lost && allowed!(self, srv, Scp079BlackingOutRoom { player, room })
+        });
+        let successful = match controller {
             Some(i) => {
                 let (reference, room, _) = self.light_info(i);
+                dark = Some(Room(room as u32));
                 let pc = self.computers.get_mut(&id).unwrap();
                 pc.aux = (pc.aux - cost).max(0.);
                 pc.blackouts.insert(reference.net_id, now + ROOM_COOLDOWN);
@@ -164,6 +176,9 @@ impl World {
                 w.write_f64(value);
             }
         });
+        if let Some(room) = dark {
+            tell!(self, srv, Scp079BlackedOutRoom { player, room });
+        }
     }
 
     /// Scp079BlackoutZoneAbility.ServerProcessCmd.
@@ -177,6 +192,12 @@ impl World {
         {
             return;
         }
+        let player = Player(id);
+        let named = FacilityZone::from_index(zone.into()).unwrap_or_default();
+        if !allowed!(self, srv, Scp079BlackingOutZone { player, zone: named }) {
+            return;
+        }
+        let pc = self.computers.get_mut(&id).unwrap();
         pc.zone_cooldown.trigger(now, ZONE_COOLDOWN);
         pc.aux = (pc.aux - ZONE_COST).max(0.);
         self.blackout_zone(zone, ZONE_DURATION);
@@ -185,6 +206,7 @@ impl World {
             w.write_u8(zone);
             pc.zone_cooldown.write(w)
         });
+        tell!(self, srv, Scp079BlackedOutZone { player, zone: named });
     }
 
     /// Scp079PingAbility.ServerProcessCmd: the ping is relayed to SCPs within
@@ -195,12 +217,12 @@ impl World {
         if pc.aux < PING_COST || !pc.pings.all_ready(now) || pc.lost(now) {
             return;
         }
-        let Ok(kind) = r.read_u8() else { return };
+        let Ok(mut kind) = r.read_u8() else { return };
         if usize::from(kind) >= PING_RANGES.len() {
             return;
         }
         // RelativePosition: the waypoint, then 1/256 m axes unless it is zero.
-        let Ok(waypoint) = r.read_u8() else { return };
+        let Ok(mut waypoint) = r.read_u8() else { return };
         let mut raw = [0i16; 3];
         if waypoint != 0 {
             for v in &mut raw {
@@ -210,7 +232,20 @@ impl World {
         }
         let relative = raw.map(|v| f32::from(v) / 256.);
         let Ok(normal) = r.read_bytes(12) else { return };
-        let point = self.layout.absolute(waypoint, relative).unwrap_or([0.; 3]);
+        let mut point = self.layout.absolute(waypoint, relative).unwrap_or([0.; 3]);
+        let player = Player(id);
+        let position = Vec3::from(point);
+        let ping = PingType::from_index(kind.into()).unwrap_or_default();
+        let Some(asked) = ask!(self, srv, Scp079Pinging { player, position, ping }) else {
+            return;
+        };
+        kind = asked.ping as u8;
+        if asked.position != position {
+            point = crate::plugins::point(asked.position);
+            let moved = self.layout.relative(point, 0.).unwrap_or_default();
+            waypoint = moved.waypoint;
+            raw = moved.relative.map(|axis| (axis * 256.) as i16);
+        }
         let range = PING_RANGES[usize::from(kind)].powi(2);
         let check = |hub: u32| {
             let Some(role) = self.current_role(hub).map(|r| r.role) else {
@@ -237,6 +272,7 @@ impl World {
         let pc = self.computers.get_mut(&id).unwrap();
         pc.aux = (pc.aux - PING_COST).max(0.);
         pc.pings.register(now);
+        tell!(self, srv, Scp079Pinged { player, position: asked.position, ping: asked.ping });
     }
 
     /// Scp079LandlinePhoneAbility.ValidateCameraInteraction: the phone's room,

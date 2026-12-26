@@ -10,6 +10,7 @@ use crate::{
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkReader, NetworkWriter, Result};
+use sl_plugin::api::Player;
 
 mod password;
 mod reports;
@@ -20,8 +21,8 @@ pub(crate) use remote_admin::{attachment_name, require, role_name, DrawableLines
 pub use remote_admin::parse_color;
 
 pub(crate) struct Session {
-    do_not_track: bool,
-    group_override: Option<String>,
+    pub(crate) do_not_track: bool,
+    pub(crate) group_override: Option<String>,
     claims: Option<permissions::Claims>,
     pub(crate) hidden_spectatable: bool,
     pub(crate) conn: ConnId,
@@ -41,7 +42,7 @@ pub(crate) struct Session {
     pub(crate) voice: crate::voice::Voice,
     pub(crate) mutes: auth::Mutes,
     pub(crate) permissions: u64,
-    staff: bool,
+    pub(crate) staff: bool,
     global_kick: bool,
     pub(crate) bypass_bans: bool,
     admin_chat: bool,
@@ -424,7 +425,7 @@ impl World {
         roles.color = Text(Some(if hidden { "default".into() } else { g.color }));
         Some(cover)
     }
-    fn refresh_local(&mut self, srv: &mut Server, n: u32, hide: bool) {
+    pub(crate) fn refresh_local(&mut self, srv: &mut Server, n: u32, hide: bool) {
         let roles = self.edit::<ServerRoles>(n, 0, 15);
         roles.text = Text(None);
         roles.color = Text(None);
@@ -450,10 +451,10 @@ impl World {
         let (ra, gameplay) = permissions::access(bits);
         session.admin_chat = bits & (1 << 23) != 0;
         target(srv, n, 0, wire::ADMIN, &[u8::from(ra)]);
-        if ra && !session.commands_synced {
-            session.commands_synced = true;
-            target(srv, n, 9, wire::COMMAND_LIST, permissions::commands());
+        if ra && !std::mem::replace(&mut session.commands_synced, true) {
+            target(srv, n, 9, wire::COMMAND_LIST, &permissions::commands(self.plugin_commands()));
         }
+        let session = self.sessions.get_mut(&n).unwrap();
         target(srv, n, 9, wire::GAMEPLAY, &[u8::from(gameplay)]);
         let allow = permissions::real_ids(bits, session.staff);
         let send_ids = allow || session.real_ids;
@@ -608,6 +609,7 @@ impl World {
             ),
             Ok(None) => {}
         }
+        tell!(self, srv, PlayerJoined { player: Player(n) });
     }
     /// RejectAuthentication and the kicks of CheckBans.
     fn refuse(&mut self, srv: &mut Server, n: u32, addr: &str, refusal: auth::Refusal) {
@@ -819,7 +821,11 @@ impl World {
         if !clean.chars().any(|c| c != '@' && !c.is_whitespace()) {
             return;
         }
-        let clean = bounded_chat(clean);
+        let player = n.map(Player);
+        let Some(asked) = ask!(self, srv, AdminChatSending { player, message: bounded_chat(clean) }) else {
+            return;
+        };
+        let clean = asked.message;
         let name = self.sender_name(n);
         tracing::info!("[AC {name}] {clean}");
         self.log(crate::server_logs::Module::Administrative, crate::server_logs::Type::AdminChat, &format!("[{name}] {clean}"));
@@ -827,6 +833,7 @@ impl World {
         for target in self.sessions.values_mut().filter(|s| s.admin_chat && s.user.is_some()) {
             target.channel.admin_chat(srv, target.conn, &content);
         }
+        tell!(self, srv, AdminChatSent { player, message: clean });
     }
 
     /// BanPlayer.ValidateNick.
@@ -840,49 +847,49 @@ impl World {
         String::from_utf16_lossy(&units)
     }
 
-    fn ban_player(
-        &self,
+    /// BanPlayer.BanUser, or KickUser without `seconds`.
+    pub(crate) fn ban_player(
+        &mut self,
         srv: &mut Server,
         sender: Option<u32>,
         target: u32,
         seconds: i64,
         reason: &str,
     ) -> std::io::Result<()> {
-        use sl_auth::bans::BanType;
-        let session = &self.sessions[&target];
+        use sl_plugin::{api::Player, types::BanKind};
+        let Some(session) = self.sessions.get(&target) else { return Ok(()) };
         let conn = session.conn;
         if self.auth.verified() && session.bypass_bans {
             srv.kick(conn, &format!("You have been kicked. Reason: {reason}"));
             return Ok(());
         }
-        let config = &self.auth.config;
-        let nick = |id| {
-            self.get::<NicknameSync>(id, 3)
-                .and_then(|name| name.nick.0.as_deref())
-                .unwrap_or("(null)")
+        if seconds > 0 && session.bypass_bans {
+            return Ok(());
+        }
+        let (player, issuer, reason) = (Player(target), sender.map(Player), reason.to_owned());
+        let (seconds, reason) = if seconds > 0 {
+            match ask!(self, srv, PlayerBanning { player, issuer, seconds: seconds as u64, reason }) {
+                Some(e) => (e.seconds.clamp(1, u32::MAX.into()) as i64, e.reason),
+                None => return Ok(()),
+            }
+        } else {
+            match ask!(self, srv, PlayerKicking { player, issuer, reason }) {
+                Some(e) => (0, e.reason),
+                None => return Ok(()),
+            }
         };
-        let name = nick(target);
         if seconds > 0 {
-            if session.bypass_bans {
-                return Ok(());
-            }
-            let bans = self
-                .auth
-                .moderation
-                .as_ref()
-                .and_then(|m| m.bans())
-                .ok_or_else(|| std::io::Error::other("Ban files unavailable"))?;
-            let issuer = self.sender_name(sender);
-            let original = self.ban_nickname(name);
-            let issue =
-                |kind, id: &str| bans.issue(kind, id, &original, &issuer, reason, seconds as u32);
-            if let Some(peer) = srv.connection(conn).filter(|_| config.ip_banning) {
-                issue(BanType::Ip, &peer.address())?;
-            }
-            if let Some(user) = session.user.as_deref() {
-                issue(BanType::UserId, user)?;
+            let nick = self.get::<NicknameSync>(target, 3).and_then(|n| n.nick.0.as_deref()).unwrap_or("(null)");
+            let (name, by) = (self.ban_nickname(nick), self.sender_name(sender));
+            let user = self.sessions.get(&target).and_then(|s| s.user.clone());
+            let address = srv.connection(conn).filter(|_| self.auth.config.ip_banning).map(|c| c.address());
+            for (kind, id) in [(BanKind::Ip, address), (BanKind::UserId, user)] {
+                if let Some(id) = id {
+                    self.issue_ban(srv, kind, &id, (&name, &by), &reason, seconds as u32)?;
+                }
             }
         }
+        let config = &self.auth.config;
         let (broadcast, template, duration) = if seconds == 0 {
             (
                 config.broadcast_kicks,
@@ -914,6 +921,11 @@ impl World {
         }
         let action = if seconds == 0 { "kicked" } else { "banned" };
         srv.kick(conn, &format!("You have been {action}. Reason: {reason}"));
+        if seconds > 0 {
+            tell!(self, srv, PlayerBanned { player, issuer, seconds: seconds as u64, reason });
+        } else {
+            tell!(self, srv, PlayerKicked { player, issuer, reason });
+        }
         Ok(())
     }
 
@@ -1026,10 +1038,15 @@ impl Game for World {
         if !self.auth.config.online_mode {
             self.settings_joined(srv, n);
             self.late_join(srv, n);
+            tell!(self, srv, PlayerJoined { player: Player(n) });
         }
     }
-    fn on_leaving(&mut self, _: &mut Server, c: &sl_core::Connection, _: bool) {
+    fn on_leaving(&mut self, srv: &mut Server, c: &sl_core::Connection, _: bool) {
         if let Some(id) = c.identity {
+            // Whoever never got past the login was not here for the plugins.
+            if self.sessions.get(&id).is_some_and(|s| s.user.is_some()) {
+                tell!(self, srv, PlayerLeft { player: Player(id) });
+            }
             self.ff_left(c, id);
             self.settings_left(id);
             if self.sessions.get(&id).is_some_and(|s| !s.dummy) {
@@ -1147,7 +1164,7 @@ impl Game for World {
             Action::DropItem(serial, throw) => self.cmd_drop_item(srv, n, serial, throw),
             Action::DropAmmo(kind, amount) => {
                 if let Some(kind) = crate::inventory::ItemType::from_i32(i32::from(kind)) {
-                    self.server_drop_ammo(srv, n, kind, amount, true);
+                    self.cmd_drop_ammo(srv, n, kind, amount);
                 }
             }
             Action::Aspect(ratio) if ratio.is_finite() => {
@@ -1191,6 +1208,8 @@ impl Game for World {
         }
     }
     fn update(&mut self, srv: &mut Server, dt: f32) {
+        // What handlers asked for while the messages came in.
+        self.run_plugin_jobs(srv);
         let previous = self.uptime as i32;
         self.uptime += dt;
         self.smooth_delta += (dt - self.smooth_delta) * 0.2;
@@ -1242,6 +1261,7 @@ impl Game for World {
             self.fixed_update(srv);
             self.update_teslas(srv, FIXED_STEP);
         }
+        self.update_plugins(srv, dt);
     }
 }
 
@@ -1253,19 +1273,8 @@ mod tests {
 
     impl App for World {}
 
+    use crate::test_support::Store;
     use sl_auth::bans::{BanHandler, BanType};
-    struct Store(BanHandler);
-    impl crate::Moderation for Store {
-        fn verified(&self) -> bool {
-            true
-        }
-        fn bans(&self) -> Option<&BanHandler> {
-            Some(&self.0)
-        }
-        fn muted(&self, _: &str, _: bool) -> bool {
-            false
-        }
-    }
 
     #[tokio::test]
     async fn invalid_nicknames_and_global_bans_ban_the_address() {

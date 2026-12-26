@@ -165,7 +165,10 @@ impl World {
         if self.lobby.is_some() {
             return;
         }
-        let seed = select_seed(self.auth.config.map_seed);
+        let mut seed = select_seed(self.auth.config.map_seed);
+        if let Some(event) = ask!(self, srv, MapGenerating { seed }) {
+            seed = event.seed;
+        }
         self.seed = Some(seed);
         let message = seed_message(seed);
         for c in srv.connection_ids() {
@@ -196,6 +199,7 @@ impl World {
             srv.spawn(id, None, self);
         }
         self.generate_layout(srv, seed);
+        tell!(self, srv, MapGenerated { seed });
     }
     pub(crate) fn facility_components(&mut self, id: &Identity) -> Option<Vec<Component>> {
         let obj = objects().iter().find(|o| o.scene_id == id.scene_id)?;
@@ -263,7 +267,13 @@ impl World {
             let (n, timer) = (lobby.net_id, lobby.timer);
             if timer == -1 {
                 // ForceRoundStart -> RoundStart.StartTimer.
-                self.force_round_start(srv);
+                if !self.force_round_start(srv) {
+                    // The whole waiting time starts again.
+                    if let Some(lobby) = self.lobby.as_mut() {
+                        lobby.timer = -2;
+                    }
+                    self.edit::<RoundStart>(n, 0, 1).timer = -2;
+                }
             } else if timer != prev {
                 self.edit::<RoundStart>(n, 0, 1).timer = timer;
             }

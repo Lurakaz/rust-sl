@@ -12,6 +12,7 @@ use crate::{
     roles::{RoleTypeId as Role, Team},
 };
 use sl_core::Server;
+use sl_plugin::api::Player;
 
 pub(crate) const LOCKDOWN_DURATION: f32 = 10.;
 pub(crate) const PROGRESS: &str = "$spacing_0.8 {0} $spacing_0.8 outof $spacing_0.8 {1} generators activated";
@@ -170,15 +171,21 @@ impl World {
 
     /// Scp079Recontainer.TryKill079.
     fn try_kill_079(&mut self, srv: &mut Server) -> bool {
-        let handler = match self.activator_glass().1 {
+        let attacker = self.activator_glass().1;
+        let activator = attacker.as_ref().and_then(|a| a.hub).map(Player);
+        let handler = match attacker {
             Some(attacker) => DamageHandler::recontainment(attacker),
             None => DamageHandler::universal(-1., RECONTAINED),
         };
         let mut result = false;
         for id in self.hub_ids() {
-            if self.current_role(id).is_some_and(|r| r.role == Role::Scp079) {
+            let player = Player(id);
+            if self.current_role(id).is_some_and(|r| r.role == Role::Scp079)
+                && allowed!(self, srv, Scp079Recontaining { player, activator })
+            {
                 result = true;
                 self.deal_damage(srv, id, handler.clone());
+                tell!(self, srv, Scp079Recontained { player, activator });
             }
         }
         result
@@ -229,7 +236,7 @@ mod tests {
         assert_eq!(l.world.window_health(glass), 5.);
         l.world.update_recontainer(0.);
         assert!(!l.world.layout.recontainer.already_recontained);
-        assert!(l.world.damage_window(glass, 5., Some(&attacker)));
+        assert!(l.world.damage_window(&mut l.server, glass, 5., Some(&attacker)));
         l.world.update_recontainer(0.);
         assert!(l.world.layout.recontainer.already_recontained);
         l.world.begin_overcharge(&mut l.server);

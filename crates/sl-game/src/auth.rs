@@ -73,6 +73,14 @@ pub trait Moderation: Send + Sync {
         self.bans()
             .is_some_and(|store| store.query(sl_auth::bans::BanType::UserId, user).is_some())
     }
+    /// `ReservedSlot.Users`.
+    fn reserved_slot(&self, _user: &str) -> bool {
+        false
+    }
+    /// `WhiteList.Users`.
+    fn whitelisted(&self, _user: &str) -> bool {
+        false
+    }
     fn muted(&self, user: &str, intercom: bool) -> bool;
     fn set_muted(&self, _user: &str, _intercom: bool, _mute: bool) -> std::io::Result<()> {
         Ok(())

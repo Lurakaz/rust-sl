@@ -17,6 +17,21 @@ pub struct BanHandler {
     directory: PathBuf,
 }
 
+/// A line of a list. The times are Unix seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BanEntry {
+    pub id: String,
+    pub nickname: String,
+    pub issuer: String,
+    pub reason: String,
+    pub issued: i64,
+    pub expires: i64,
+}
+/// Turns .NET ticks into Unix seconds.
+fn unix(ticks: i64) -> i64 {
+    ticks / 10_000_000 - 62_135_596_800
+}
+
 fn field(text: &str) -> String {
     text.replace(';', ":").replace(['\r', '\n'], "")
 }
@@ -132,6 +147,25 @@ impl BanHandler {
         self.update(kind, Some((&field(id), None)))
     }
 
+    /// The bans that still count.
+    pub fn list(&self, kind: BanType) -> Vec<BanEntry> {
+        let data = fs::read_to_string(self.path(kind)).unwrap_or_default();
+        let now = utc_ticks();
+        let entry = |line: &str| {
+            let (id, ban) = parse(line, kind).filter(|(_, ban)| ban.expires > now)?;
+            let fields: Vec<&str> = line.split(';').collect();
+            Some(BanEntry {
+                id,
+                nickname: fields[0].into(),
+                issuer: fields[4].into(),
+                reason: ban.reason,
+                issued: unix(fields[5].trim().parse().ok()?),
+                expires: unix(ban.expires),
+            })
+        };
+        data.trim_start_matches('\u{feff}').lines().filter_map(entry).collect()
+    }
+
     pub fn query(&self, kind: BanType, id: &str) -> Option<BanDetails> {
         if id.is_empty() {
             return None;
@@ -187,6 +221,10 @@ fn validate_replace_and_reopen_shared_bans() {
     let user = reopened.query(UserId, "123@steam").unwrap();
     assert!((before + 600_000_000..=utc_ticks() + 600_000_000).contains(&user.expires));
     assert_eq!(reopened.query(Ip, "192.0.2.1").unwrap().reason, "ip reason");
+    let [entry] = &reopened.list(Ip)[..] else { panic!("one address is banned") };
+    assert_eq!((&*entry.id, &*entry.nickname, &*entry.issuer, &*entry.reason), ("192.0.2.1", "a", "b", "ip reason"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    assert!((entry.issued - now).abs() < 60 && entry.expires - entry.issued == 120);
     reopened.remove(UserId, "someone@steam").unwrap();
     assert!(reopened.query(UserId, "123@steam").is_some());
     reopened.remove(UserId, "123@steam").unwrap();

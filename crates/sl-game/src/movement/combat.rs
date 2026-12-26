@@ -4,6 +4,7 @@ use crate::{join::FIXED_STEP, layout::Layout, state::AspectRatioSync};
 use rapier3d::prelude::Vector;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkReader, NetworkWriter};
+use sl_plugin::api::Player;
 
 #[derive(Default)]
 pub(super) struct Trace {
@@ -338,7 +339,7 @@ impl World {
             .find(|&id| player != 0 && self.player_id(id) == Some(player)))
     }
 
-    pub(super) fn hitmarker(&self, srv: &mut Server, id: u32, audio: bool) {
+    pub(super) fn hitmarker(&mut self, srv: &mut Server, id: u32, audio: bool) {
         self.sized_hitmarker(srv, id, 1., audio);
     }
 
@@ -358,12 +359,16 @@ impl World {
             || crate::roles::is_enemy(h.attacker.role.team(), disguise.team())
     }
 
-    pub(crate) fn sized_hitmarker(&self, srv: &mut Server, id: u32, size: f32, audio: bool) {
+    pub(crate) fn sized_hitmarker(&mut self, srv: &mut Server, id: u32, size: f32, audio: bool) {
         self.typed_hitmarker(srv, id, size, audio, 1);
     }
 
     /// Hitmarker.SendHitmarkerDirectly with its HitmarkerType.
-    pub(crate) fn typed_hitmarker(&self, srv: &mut Server, id: u32, size: f32, audio: bool, kind: i32) {
+    pub(crate) fn typed_hitmarker(&mut self, srv: &mut Server, id: u32, size: f32, audio: bool, kind: i32) {
+        let Some(asked) = ask!(self, srv, HitmarkerSending { player: Player(id), size: size.clamp(0., 2.55) }) else {
+            return;
+        };
+        let size = asked.size;
         let mut w = NetworkWriter::new();
         w.write_u16(message_id("Hitmarker+HitmarkerMessage"));
         w.write_u8((size.clamp(0., 2.55) / 2.55 * 255.).round_ties_even() as u8);
@@ -374,6 +379,7 @@ impl World {
                 srv.send_bytes(session.conn, w.as_slice(), RELIABLE);
             }
         }
+        tell!(self, srv, HitmarkerSent { player: Player(id), size });
     }
 }
 
@@ -445,7 +451,7 @@ pub(super) const LEAP_RADIUS: f32 = 0.6;
 impl World {
     /// Scp939Motor.GetFrameMove and Scp953Motor.GetFrameMove: a lunge or pounce
     /// breaks the glass it is about to touch.
-    pub(crate) fn leap_through_glass(&mut self, srv: &Server, id: u32, dt: f32) {
+    pub(crate) fn leap_through_glass(&mut self, srv: &mut Server, id: u32, dt: f32) {
         if !self.lunging(id) && !self.pouncing(id) {
             return;
         }
@@ -460,7 +466,7 @@ impl World {
             let capsule = rapier3d::prelude::Capsule::new(a.into(), b.into(), LEAP_RADIUS);
             let panes = self.layout.scene.overlap_glass(&Default::default(), &capsule);
             if !panes.is_empty() {
-                self.shatter_windows(panes, &self.footprint(id));
+                self.shatter_windows(srv, panes, &self.footprint(id));
             }
         }
     }
@@ -581,6 +587,7 @@ impl Melee {
     pub(crate) fn strike_windows(
         &self,
         world: &mut World,
+        srv: &mut Server,
         id: u32,
         offset: f32,
         size: f32,
@@ -594,18 +601,18 @@ impl Melee {
         }
         let attacker = world.footprint(id);
         for pane in panes {
-            world.damage_window(pane.window, damage, Some(&attacker));
+            world.damage_window(srv, pane.window, damage, Some(&attacker));
         }
         1
     }
 
     /// Damages the first pane of DetectDestructibles that can be damaged.
-    pub(crate) fn strike_window(&self, world: &mut World, id: u32, offset: f32, size: f32, damage: f32) -> bool {
+    pub(crate) fn strike_window(&self, world: &mut World, srv: &mut Server, id: u32, offset: f32, size: f32, damage: f32) -> bool {
         let center = self.camera + self.rotation * Vector::z() * offset;
         let mut panes = world.layout.scene.glass_in_sphere(center, size);
         panes.retain(|pane| world.layout.scene.pane_visible(self.camera, pane));
         let attacker = world.footprint(id);
-        panes.iter().any(|pane| world.damage_window(pane.window, damage, Some(&attacker)))
+        panes.iter().any(|pane| world.damage_window(srv, pane.window, damage, Some(&attacker)))
     }
 
     /// ScpAttackAbilityBase.DetectDestructibles: any hitbox inside the attack
@@ -662,15 +669,15 @@ mod tests {
         let (camera, rotation) = l.world.camera_pose(&l.server, id).unwrap();
         let attack = Melee::from_pose(camera, rotation);
         let health = l.world.window_health(window);
-        assert_eq!(attack.strike_windows(&mut l.world, id, 0.8, 1., 1.), 1);
+        assert_eq!(attack.strike_windows(&mut l.world, &mut l.server, id, 0.8, 1., 1.), 1);
         assert_eq!(l.world.window_health(window), health - 1.);
         // Walking next to the glass leaves it alone, lunging breaks it.
-        l.world.leap_through_glass(&l.server, id, 0.02);
+        l.world.leap_through_glass(&mut l.server, id, 0.02);
         assert!(l.world.window_health(window) > 0.);
         l.world.force_lunge(id);
-        l.world.leap_through_glass(&l.server, id, 0.02);
+        l.world.leap_through_glass(&mut l.server, id, 0.02);
         assert!(l.world.window_health(window) <= 0.);
-        assert_eq!(attack.strike_windows(&mut l.world, id, 0.8, 0.1, 1.), 0);
+        assert_eq!(attack.strike_windows(&mut l.world, &mut l.server, id, 0.8, 0.1, 1.), 0);
     }
 
     #[test]

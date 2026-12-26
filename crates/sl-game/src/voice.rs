@@ -7,6 +7,7 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE, UNRELIABLE};
 use sl_mirror::{message_id, NetworkWriter, WireWrite};
+use sl_plugin::{api::{Item, Player}, types::IntercomState};
 
 pub(crate) const MESSAGE: &str = "VoiceChat.Networking.VoiceMessage";
 const PROX: u8 = 1;
@@ -190,10 +191,30 @@ impl World {
         let Some(radio) = self.inventory.radios.get_mut(&serial) else {
             return;
         };
+        let (player, item) = (Player(id), Item(serial.into()));
         match cmd {
-            0 if radio.battery > 0. => radio.enabled = true,
-            1 => radio.enabled = false,
-            2 => radio.range ^= 1,
+            0 | 1 => {
+                let enabled = cmd == 0;
+                if enabled && radio.battery <= 0. {
+                    return;
+                }
+                if allowed!(self, srv, PlayerTogglingRadio { player, item, enabled }) {
+                    if let Some(radio) = self.inventory.radios.get_mut(&serial) {
+                        radio.enabled = enabled;
+                    }
+                    tell!(self, srv, PlayerToggledRadio { player, item, enabled });
+                }
+            }
+            2 => {
+                let range = radio.range ^ 1;
+                if let Some(asked) = ask!(self, srv, PlayerChangingRadioRange { player, item, range }) {
+                    let range = asked.range.min(1);
+                    if let Some(radio) = self.inventory.radios.get_mut(&serial) {
+                        radio.range = range;
+                    }
+                    tell!(self, srv, PlayerChangedRadioRange { player, item, range });
+                }
+            }
             _ => return,
         }
         self.send_radio(srv, id);
@@ -315,6 +336,25 @@ impl World {
             *self.edit::<Intercom>(net, index, dirty) = ic;
         }
         self.intercom = ic;
+        if old.state != ic.state {
+            let player = Some(ic.speaker).filter(|id| self.sessions.contains_key(id)).map(Player);
+            let state = IntercomState::from_index(ic.state.into()).unwrap_or_default();
+            tell!(self, srv, PlayerUsedIntercom { player, state });
+        }
+    }
+
+    /// Who speaks, or is about to.
+    pub(crate) fn intercom_speaker(&self) -> Option<u32> {
+        let busy = matches!(self.intercom.state, icom::STARTING | icom::IN_USE);
+        Some(self.intercom.speaker).filter(|id| busy && self.sessions.contains_key(id))
+    }
+    /// IntercomDisplay.Network_overrideText. False without a display.
+    pub(crate) fn set_intercom_text(&mut self, text: Option<String>) -> bool {
+        let Some((net, index)) = self.intercom.display else { return false };
+        if self.get::<IntercomDisplay>(net, index).is_some_and(|d| d.text != text) {
+            self.edit::<IntercomDisplay>(net, index, 1).text = text;
+        }
+        true
     }
 
     /// Intercom.Update on the server.
@@ -330,6 +370,9 @@ impl World {
                 let Some(id) = self.hub_ids().into_iter().find(|&n| self.intercom_check(srv, n, now)) else {
                     return;
                 };
+                if !allowed!(self, srv, PlayerUsingIntercom { player: Player(id), state: IntercomState::Starting }) {
+                    return;
+                }
                 self.intercom.speaker = id;
                 self.set_intercom_state(srv, icom::STARTING);
             }
@@ -391,17 +434,13 @@ impl World {
             }
             _ => {
                 let text = (!args.is_empty()).then(|| args.join(" ").trim().to_owned());
-                let Some((net, index)) = self.intercom.display else {
+                if !self.set_intercom_text(text.clone()) {
                     return Err(if text.is_some() {
                         "Intercom text override failed. Display not found."
                     } else {
                         "Intercom text reset failed. Display not found."
                     }
                     .into());
-                };
-                let changed = self.get::<IntercomDisplay>(net, index).is_some_and(|d| d.text != text);
-                if changed {
-                    self.edit::<IntercomDisplay>(net, index, 1).text = text.clone();
                 }
                 Ok(match text {
                     Some(t) => format!("Set intercom text to: {t}"),
@@ -540,6 +579,10 @@ impl World {
         if s.user.is_none() || s.mutes.blocks(false) || !s.voice.allow(now) {
             return;
         }
+        if !allowed!(self, srv, PlayerSendingVoice { player: Player(id) }) {
+            return;
+        }
+        let s = self.sessions.get_mut(&id).unwrap();
         s.voice.until = now + 0.1;
         s.voice.channel = channel;
         if channel == MIMIC {
@@ -554,6 +597,9 @@ impl World {
             let Some(resolved) = self.voice_receive(srv, id, to, channel, global) else {
                 continue;
             };
+            if !allowed!(self, srv, PlayerReceivingVoice { player: Player(to), sender: Player(id) }) {
+                continue;
+            }
             if resolved != previous {
                 w.reset();
                 w.write_u16(message_id(MESSAGE));

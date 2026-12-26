@@ -199,3 +199,34 @@ async fn spawners_create_and_destroy_configured_toys() {
     let hint = l.world.specific.defined.last().unwrap().hint.clone().unwrap();
     assert!(hint.starts_with("Spot Color: RGBA(1.000, 0.000, 0.000, 1.000) SpawnPosition: ("), "{hint}");
 }
+
+#[tokio::test]
+async fn plugins_make_the_menu_and_hear_the_answers() {
+    use sl_plugin::api::settings;
+    let (mut l, a) = admin(1).await;
+    let spy = crate::plugins::tests::Spy::new(&mut l);
+    l.plugin(|| {
+        settings::define(vec![
+            Setting::header("Mine"),
+            Setting::slider(5, "Volume", 0., 10., 3.),
+            Setting::input(6, "Name", 4),
+            Setting::button(7, "Dance", "Go"),
+        ])
+    });
+    assert_eq!(packs(&mut l, a).last().unwrap().1, 4);
+    let mut slider = 7.5f32.to_le_bytes().to_vec();
+    slider.push(1);
+    respond(&mut l, a, 4, 5, &slider);
+    let mut text = sl_mirror::NetworkWriter::new();
+    text.write_string(Some("abcdef")).unwrap();
+    respond(&mut l, a, 5, 6, text.as_slice());
+    respond(&mut l, a, 6, 7, &[]);
+    respond(&mut l, a, 6, 8, &[]);
+    let answers: Vec<_> = spy.took::<PlayerChangedSetting>().into_iter().map(|e| (e.player, e.id, e.answer)).collect();
+    let expected = [
+        (5, SettingAnswer::Slider(7.5, true)),
+        (6, SettingAnswer::Input("abcd".into())),
+        (7, SettingAnswer::Pressed),
+    ];
+    assert_eq!(answers, expected.map(|(id, answer)| (Player(a), id, answer)));
+}

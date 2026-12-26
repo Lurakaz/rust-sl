@@ -2,6 +2,7 @@
 use crate::{roles::RoleTypeId as Role, subroutines::Recipients, World};
 use sl_core::{ConnId, Server};
 use sl_mirror::{NetworkReader, NetworkWriter};
+use sl_plugin::api::{Camera, Player};
 
 mod abilities;
 mod blackout;
@@ -28,6 +29,8 @@ pub(crate) struct Computer {
     locked: Option<(usize, f64)>,
     cooldown: crate::subroutines::AbilityCooldown,
     lockdown: Vec<usize>,
+    /// Scp079LockdownRoomAbility._lastLockedRoom.
+    lockdown_room: usize,
     next_lockdown: f64,
     current: u16,
     axes: Option<[u8; 5]>,
@@ -118,6 +121,9 @@ impl World {
         })
     }
     /// Scp079CurrentCameraSync.CurrentCamera.
+    pub(crate) fn current_camera(&self, id: u32) -> Option<u16> {
+        self.computers.get(&id).map(|c| c.current)
+    }
     pub(crate) fn computer_camera(&self, id: u32) -> Option<crate::layout::cameras::Camera> {
         self.layout.camera(self.computers.get(&id)?.current)
     }
@@ -181,7 +187,7 @@ impl World {
             });
             return;
         }
-        let (Ok(phase @ 0..=2), Ok(requested)) = (r.read_u8(), r.read_u16()) else {
+        let (Ok(phase @ 0..=2), Ok(mut requested)) = (r.read_u8(), r.read_u16()) else {
             return;
         };
         if phase != 0 {
@@ -210,18 +216,30 @@ impl World {
                     NOT_ENOUGH_AUX
                 } else if pc.lost(srv.local_time()) || (self.warhead.detonated && to.zone != 4) {
                     SIGNAL_LOST
-                } else {
+                } else if requested == before {
                     pc.aux -= cost;
-                    if requested != pc.current {
+                    0
+                } else if let Some(asked) =
+                    ask!(self, srv, Scp079ChangingCamera { player: Player(id), camera: Camera(requested.into()) })
+                {
+                    if let Some(camera) = u16::try_from(asked.camera.0).ok().filter(|&c| self.layout.camera(c).is_some()) {
+                        requested = camera;
+                    }
+                    let pc = self.computers.get_mut(&id).unwrap();
+                    pc.aux -= cost;
+                    if requested != before {
                         pc.current = requested;
                         pc.axes = None;
                     }
                     0
+                } else {
+                    SIGNAL_LOST
                 }
             }
             _ => INVALID_CAMERA,
         };
-        if self.computers[&id].current != before {
+        let changed = self.computers[&id].current != before;
+        if changed {
             self.camera_changed(requested);
             self.revalidate_phone(srv, id);
         }
@@ -229,6 +247,41 @@ impl World {
         self.server_send_rpc(srv, id, CURRENT, Recipients::Ready, |w| {
             pc.write_camera(w, error)
         });
+        if changed {
+            tell!(self, srv, Scp079ChangedCamera { player: Player(id), camera: Camera(requested.into()) });
+        }
+    }
+
+    /// Switches the camera without asking or paying.
+    pub(crate) fn set_computer_camera(&mut self, srv: &mut Server, id: u32, camera: u16) {
+        let Some(pc) = self.computers.get_mut(&id).filter(|pc| pc.current != camera) else {
+            return;
+        };
+        if self.layout.camera(camera).is_none() {
+            return;
+        }
+        pc.current = camera;
+        pc.axes = None;
+        self.camera_changed(camera);
+        self.revalidate_phone(srv, id);
+        let pc = &self.computers[&id];
+        self.server_send_rpc(srv, id, CURRENT, Recipients::Ready, |w| pc.write_camera(w, 0));
+    }
+    /// TotalExp and the level, from 1.
+    pub(crate) fn computer_progress(&self, id: u32) -> Option<(u32, u32)> {
+        self.computers.get(&id).map(|pc| (pc.xp, pc.tier() as u32 + 1))
+    }
+    /// CurrentAux and MaxAux.
+    pub(crate) fn computer_energy(&self, id: u32) -> Option<(f32, f32)> {
+        self.computers.get(&id).map(|pc| (pc.aux, pc.max_aux()))
+    }
+    pub(crate) fn set_computer_energy(&mut self, id: u32, energy: f32) {
+        if let Some(pc) = self.computers.get_mut(&id) {
+            pc.aux = energy.clamp(0., pc.max_aux());
+        }
+    }
+    pub(crate) fn computer_lost(&self, id: u32, now: f64) -> bool {
+        self.computers.get(&id).is_none_or(|pc| pc.lost(now))
     }
 
     /// ServerProcessCmd of the menu, scanner, blackout, ping and landline subroutines.
@@ -263,6 +316,7 @@ impl World {
             self.server_send_rpc(srv, id, CURRENT, Recipients::Ready, |w| {
                 pc.write_camera(w, 0)
             });
+            tell!(self, srv, Scp079ChangedCamera { player: Player(id), camera: Camera(current.into()) });
         }
         self.tick_devices(srv, id, dt);
         self.tick_scanner(srv, id);
@@ -322,6 +376,64 @@ mod tests {
                 payload,
             },
         );
+    }
+    #[tokio::test]
+    async fn plugins_forbid_locks_and_lockdowns() {
+        use crate::{layout::doors::lock, plugins::tests::Spy};
+        use sl_plugin::{api::{Door, Player, Room}, events::*};
+        let mut l = Lobby::new(1, Default::default()).await;
+        l.world.generate_layout(&mut l.server, 1);
+        let a = l.players[0];
+        l.set_role(a, Role::Scp079);
+        let spy = Spy::new(&mut l);
+        // A camera that sees doors of its room that both abilities may use.
+        let usable = |l: &Lobby, room: usize| {
+            let doors = &l.world.doors.list;
+            doors.iter().position(|d| {
+                d.rooms.contains(&room) && d.kind != crate::layout::doors::Kind::Checkpoint && d.vars.locks == 0 && !d.ignore_lockdowns()
+            })
+        };
+        let (cam, room, door) = (1..1000)
+            .find_map(|n| {
+                let c = l.world.layout.camera(n).filter(|c| c.zone != 4)?;
+                Some((n, c.room, usable(&l, c.room)?))
+            })
+            .unwrap();
+        let pc = l.world.computers.get_mut(&a).unwrap();
+        (pc.xp, pc.current) = (2000, cam);
+        let press = |l: &mut Lobby, class: &str| {
+            let net = l.world.doors.list[door].primary().0.to_le_bytes();
+            let pc = l.world.computers.get_mut(&a).unwrap();
+            (pc.aux, pc.cooldown) = (200., Default::default());
+            l.world.computer_device(&mut l.server, a, class, &mut NetworkReader::new(&net));
+            let locks = l.world.doors.list[door].vars.locks;
+            (locks & lock::REGULAR_079 != 0, l.world.computers[&a].aux)
+        };
+        let (player, handle) = (Player(a), Door(door as u32));
+        spy.on(|e: &mut Scp079LockingDoor| e.cancel());
+        assert_eq!(press(&mut l, "Scp079DoorLockChanger"), (false, 200.));
+        assert!(spy.took::<Scp079LockedDoor>().is_empty());
+        spy.on(|_: &mut Scp079LockingDoor| {});
+        assert!(press(&mut l, "Scp079DoorLockChanger").0);
+        let e = spy.took::<Scp079LockedDoor>();
+        assert_eq!((e.len(), e[0].player, e[0].door), (1, player, handle));
+        spy.on(|e: &mut Scp079UnlockingDoor| e.cancel());
+        assert!(press(&mut l, "Scp079DoorLockReleaser").0 && press(&mut l, "Scp079DoorLockChanger").0);
+        assert!(spy.took::<Scp079UnlockedDoor>().is_empty());
+        spy.on(|_: &mut Scp079UnlockingDoor| {});
+        assert!(!press(&mut l, "Scp079DoorLockReleaser").0);
+        assert_eq!(spy.took::<Scp079UnlockedDoor>()[0].door, handle);
+
+        spy.on(|e: &mut Scp079LockingRoom| e.cancel());
+        press(&mut l, "Scp079LockdownRoomAbility");
+        assert!(l.world.computers[&a].lockdown.is_empty() && spy.took::<Scp079LockedRoom>().is_empty());
+        spy.on(|_: &mut Scp079LockingRoom| {});
+        assert_eq!(press(&mut l, "Scp079LockdownRoomAbility").1, 80.);
+        assert_eq!(spy.took::<Scp079LockedRoom>()[0].room, Room(room as u32));
+        l.world.computers.get_mut(&a).unwrap().next_lockdown -= 7.;
+        l.world.tick_devices(&mut l.server, a, 0.02);
+        let e = spy.took::<Scp079UnlockedRoom>();
+        assert_eq!((e.len(), e[0].player, e[0].room), (1, player, Room(room as u32)));
     }
     #[tokio::test]
     async fn devices_use_current_room_and_lose_signal_on_shatter() {

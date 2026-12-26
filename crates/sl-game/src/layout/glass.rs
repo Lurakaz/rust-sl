@@ -5,6 +5,8 @@ use crate::{
     roles::Team,
 };
 use rapier3d::parry::shape::Shape;
+use sl_core::Server;
+use sl_plugin::api::{self, Player};
 
 /// BreakableGlass.Network_isBroken, including late joiners.
 #[derive(Default)]
@@ -70,6 +72,16 @@ impl Scene {
         });
     }
 
+    pub(crate) fn window_count(&self) -> usize {
+        self.windows.len()
+    }
+    pub(crate) fn window_center(&self, index: usize) -> [f32; 3] {
+        let window = &self.windows[index];
+        match window.panes.first() {
+            Some((h, _)) => (*self.colliders[*h].translation()).into(),
+            None => [0.; 3],
+        }
+    }
     /// The BreakableGlass (or child) component on a collider.
     pub(crate) fn window_of(&self, collider: ColliderHandle) -> Option<usize> {
         self.panes().find(|(pane, _)| pane.collider == collider).map(|(pane, _)| pane.window)
@@ -156,7 +168,7 @@ impl Scene {
 
 impl World {
     /// BreakableGlass.Damage. `None` stands for a handler without attacker.
-    pub(crate) fn damage_window(&mut self, index: usize, damage: f32, attacker: Option<&Footprint>) -> bool {
+    pub(crate) fn damage_window(&mut self, srv: &mut Server, index: usize, damage: f32, attacker: Option<&Footprint>) -> bool {
         let scene = &mut self.layout.scene;
         let window = &mut scene.windows[index];
         if window.health <= 0. {
@@ -167,9 +179,18 @@ impl World {
             if window.protected && matches!(attacker.role.team(), Team::Scps) {
                 return false;
             }
+        }
+        let (player, pane) = (attacker.and_then(|a| a.hub).map(Player), api::Window(index as u32));
+        let Some(asked) = ask!(self, srv, WindowDamaging { player, window: pane, amount: damage }) else {
+            return false;
+        };
+        let amount = asked.amount;
+        let scene = &mut self.layout.scene;
+        let window = &mut scene.windows[index];
+        if let Some(attacker) = attacker {
             window.last_attacker = Some(attacker.clone());
         }
-        window.health -= damage;
+        window.health -= amount;
         if window.health <= 0. {
             for &(h, _) in &window.panes {
                 scene.queries.evict(h);
@@ -178,13 +199,14 @@ impl World {
             let (net, component) = window.view;
             self.edit::<Glass>(net, component, 1).0 = true;
         }
+        tell!(self, srv, WindowDamaged { player, window: pane, amount });
         true
     }
 
     /// `window.Damage(window.Health, ...)` for every overlapped collider.
-    pub(crate) fn shatter_windows(&mut self, panes: Vec<Pane>, attacker: &Footprint) {
+    pub(crate) fn shatter_windows(&mut self, srv: &mut Server, panes: Vec<Pane>, attacker: &Footprint) {
         for pane in panes {
-            self.damage_window(pane.window, self.window_health(pane.window), Some(attacker));
+            self.damage_window(srv, pane.window, self.window_health(pane.window), Some(attacker));
         }
     }
     pub(crate) fn window_health(&self, index: usize) -> f32 {
@@ -250,9 +272,9 @@ async fn window_damage_updates_sync_and_collision() {
     let (net, component) = window.view;
     let h = window.panes[0].0;
     let hp = window.health;
-    assert!(world.damage_window(index, hp / 2., None));
+    assert!(world.damage_window(&mut lobby.server, index, hp / 2., None));
     assert!(!world.get::<Glass>(net, component).unwrap().0);
-    assert!(world.damage_window(index, hp / 2., None));
+    assert!(world.damage_window(&mut lobby.server, index, hp / 2., None));
     assert!(world.get::<Glass>(net, component).unwrap().0);
     assert!(world.layout.scene.window_hit(ray, 1.).is_none());
     assert_ne!(world.layout.scene.colliders[h].user_data & OPEN, 0);

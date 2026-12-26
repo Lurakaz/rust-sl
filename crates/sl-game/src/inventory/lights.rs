@@ -3,6 +3,7 @@ use crate::HashSet;
 use super::{ItemType, World};
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::{Item, Player};
 
 const MESSAGE: &str = "InventorySystem.Items.ToggleableLights.FlashlightNetworkHandler+FlashlightMessage";
 
@@ -66,12 +67,20 @@ impl World {
         }
         let held = self.held_item(id).is_some_and(|(kind, held)| held == serial && is_light(kind));
         if held {
+            let (player, item) = (Player(id), Item(serial.into()));
+            let was = !self.inventory.lights.off.contains(&serial);
+            let asked = ask!(self, srv, PlayerTogglingLight { player, item, enabled: on });
+            // The client that asked already switched it.
+            let on = asked.map_or(was, |e| e.enabled);
             if on {
                 self.inventory.lights.off.remove(&serial);
             } else {
                 self.inventory.lights.off.insert(serial);
             }
             self.send_light_status(srv, serial, on);
+            if on != was {
+                tell!(self, srv, PlayerToggledLight { player, item, enabled: on });
+            }
         }
     }
     /// The hub object with its net id is destroyed.

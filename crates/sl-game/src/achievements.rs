@@ -10,68 +10,11 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::Player;
 use Name::*;
 
 /// AchievementName.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum Name {
-    TurnThemAll,
-    Pacified,
-    MelancholyOfDecay,
-    DontBlink,
-    LightsOut,
-    ItsAlwaysLeft,
-    AccessGranted,
-    DeltaCommand,
-    ProceedWithCaution,
-    Friendship,
-    ForScience,
-    IsThisThingOn,
-    FireInTheHole,
-    HeWillBeBack,
-    BePoliteBeEfficient,
-    ExecutiveAccess,
-    SecureContainProtect,
-    TMinus,
-    ChangeInCommand,
-    ThatCanBeUseful,
-    JustResources,
-    ThatWasClose,
-    SomethingDoneRight,
-    WalkItOff,
-    AnomalouslyEfficient,
-    MicrowaveMeal,
-    EscapeArtist,
-    Escape207,
-    CrisisAverted,
-    DidntEvenFeelThat,
-    IllPassThanks,
-    Overcurrent,
-    PropertyOfChaos,
-    Overtime,
-    RuleBreaker,
-    CompleteTheMission,
-    ArmyOfOne,
-    Lmgg,
-    OnSpeakingTerms,
-    HatsOffToYou,
-    Hawkeye,
-    AmnesticAmbush,
-    AfterlifeCommunicator,
-    TheEnemyOfMyEnemy,
-    SignalLost,
-    ThinkFast,
-    TrilateralTermination,
-    MutuallyAssuredDestruction,
-    UndeadSpaceProgram,
-    ArizonaRanger,
-    Matador,
-    ToothAndNail,
-    Underdog,
-    ObjectClassThaumiel,
-}
+pub(crate) use sl_plugin::types::Achievement as Name;
 
 /// ExplosionType.
 mod explosion {
@@ -137,7 +80,8 @@ impl Achievements {
     }
 }
 
-fn weapon(handler: &DamageHandler) -> Option<ItemType> {
+/// The firearm that did the damage.
+pub(crate) fn weapon(handler: &DamageHandler) -> Option<ItemType> {
     match &handler.kind {
         Kind::Firearm(f) | Kind::CustomReasonFirearm { firearm: f, .. } => {
             ItemType::all().find(|&t| t as i32 == i32::from(f.weapon))
@@ -162,6 +106,7 @@ impl World {
         srv.send_bytes(session.conn, w.as_slice(), RELIABLE);
         #[cfg(test)]
         self.achievements.sent.push((id, name));
+        tell!(self, srv, PlayerGotAchievement { player: Player(id), achievement: name });
     }
 
     fn holds(&self, id: u32, matches: impl Fn(ItemType) -> bool) -> bool {

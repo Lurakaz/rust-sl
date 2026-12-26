@@ -75,7 +75,7 @@ async fn owner_group_opens_panel_and_sends_one_catalog() {
         .collect();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].component_index, 9);
-    assert_eq!(list[0].payload, Some(permissions::commands()));
+    assert_eq!(list[0].payload, Some(&permissions::commands(&[])[..]));
     assert!(messages
         .iter()
         .any(|m| m.function_hash == (-586263322i32) as u16

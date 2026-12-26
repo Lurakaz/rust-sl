@@ -134,9 +134,14 @@ impl Ctx<'_> {
         let attachment = self.def.attachments_of(FLASHLIGHT).find(|a| a.1 == index).map(|a| a.0);
         let enabled = attachment.is_some_and(|a| self.gun().code & (1 << a) != 0);
         if enabled && !self.blocked(ITEM_USAGE) && now >= self.instance().light {
+            let (player, item, _) = self.handles();
+            let enabled = self.gun().dark;
+            let Some(asked) = ask!(self.world, self.srv, PlayerTogglingWeaponLight { player, item, enabled }) else {
+                return;
+            };
             self.instance().light = now + COOLDOWN;
-            let on = self.gun().dark;
-            self.send_light(index, on);
+            self.send_light(index, asked.enabled);
+            tell!(self.world, self.srv, PlayerToggledWeaponLight { player, item, enabled: asked.enabled });
         }
     }
 

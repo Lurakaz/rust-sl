@@ -975,7 +975,7 @@ impl World {
             }
         }
         let amount = if zombie { ZOMBIE_DAMAGE } else { SLASH_DAMAGE };
-        let mut result = attack.strike_windows(self, id, offset, radius, amount);
+        let mut result = attack.strike_windows(self, srv, id, offset, radius, amount);
         if let Some((_, target)) = best.filter(|_| !hunting) {
             let damage = if self.effect(target, HEXED) != 0 {
                 SLASH_HEXED_DAMAGE

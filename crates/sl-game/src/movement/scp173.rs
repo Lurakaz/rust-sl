@@ -14,6 +14,7 @@ use rapier3d::{
 };
 use sl_core::Server;
 use sl_mirror::{NetworkReader, NetworkWriter};
+use sl_plugin::api::{Hazard, Player};
 
 // Serialized Scp173ObserversTracker fields (Scp173 role prefab).
 const MODEL_WIDTH: f32 = 1.44;
@@ -258,6 +259,8 @@ impl World {
         count -= (before - observers.len()) as i32;
         let simulated = i32::from(st.simulated_until > srv.local_time());
         count += simulated - st.simulated;
+        let (mut added, mut removed) = (Vec::new(), Vec::new());
+        let player = Player(id);
         let team = Team::Scps;
         for &hub in ids {
             let enemy = self
@@ -268,16 +271,21 @@ impl World {
                 if known {
                     observers.retain(|&v| v != hub);
                     count -= 1;
+                    removed.push(hub);
                 }
                 continue;
             }
             let sees = self.observed_by(srv, id, hub, WIDTH_MULTIPLIER);
             if sees && !known {
-                observers.push(hub);
-                count += 1;
+                if allowed!(self, srv, Scp173AddingObserver { player, target: Player(hub) }) {
+                    observers.push(hub);
+                    count += 1;
+                    added.push(hub);
+                }
             } else if !sees && known {
                 observers.retain(|&v| v != hub);
                 count -= 1;
+                removed.push(hub);
             }
         }
         let st = self.movement.statues.get_mut(&id).unwrap();
@@ -288,6 +296,12 @@ impl World {
             self.blink_observers_changed(srv, id, prev, count);
         }
         self.sync_173(srv, id, OBSERVERS, Recipients::Ready);
+        for hub in added {
+            tell!(self, srv, Scp173AddedObserver { player, target: Player(hub) });
+        }
+        for hub in removed {
+            tell!(self, srv, Scp173RemovedObserver { player, target: Player(hub) });
+        }
     }
 
     /// Scp173BlinkTimer.OnObserversChanged.
@@ -309,6 +323,11 @@ impl World {
         if st.breakneck.is_some() == active {
             return;
         }
+        let player = Player(id);
+        if !allowed!(self, srv, Scp173ChangingSpeed { player, active }) {
+            return;
+        }
+        let st = self.movement.statues.get_mut(&id).unwrap();
         if active {
             st.breakneck = Some(now);
             st.auto_disable = 0.;
@@ -319,6 +338,7 @@ impl World {
         self.sync_173(srv, id, BREAKNECK, Recipients::Ready);
         // OnToggled: the blink timer resends its halved cooldown.
         self.sync_173(srv, id, BLINK_TIMER, Recipients::Ready);
+        tell!(self, srv, Scp173ChangedSpeed { player, active });
     }
 
     /// Per-frame SCP-173 server logic before the motor moves.
@@ -371,7 +391,7 @@ impl World {
                 let reach = m.body().1 + GLASS_REACH;
                 if let Some((window, _)) = self.layout.scene.raycast_glass(ray, reach) {
                     let attacker = self.footprint(id);
-                    self.damage_window(window, self.window_health(window), Some(&attacker));
+                    self.damage_window(srv, window, self.window_health(window), Some(&attacker));
                 }
             }
         }
@@ -541,7 +561,7 @@ impl World {
         }
         let at = srv.identity(id).map_or([0.; 3], |i| i.position);
         let panes = self.layout.scene.glass_in_sphere(at.into(), GLASS_DESTROY_RADIUS);
-        self.shatter_windows(panes, &self.footprint(id));
+        self.shatter_windows(srv, panes, &self.footprint(id));
         let Ok(Some(target)) = self.read_hub(r) else {
             return;
         };
@@ -573,9 +593,14 @@ impl World {
     }
 
     fn snap_kill(&mut self, srv: &mut Server, id: u32, target: u32) -> bool {
+        let (player, hub) = (Player(id), Player(target));
+        if !allowed!(self, srv, Scp173Snapping { player, target: hub }) {
+            return false;
+        }
         let handler = DamageHandler::scp(self.footprint(id), KILL, translations::SCP173);
         if self.deal_damage(srv, target, handler) {
             self.hitmarker(srv, id, true);
+            tell!(self, srv, Scp173Snapped { player, target: hub });
             return true;
         }
         false
@@ -599,13 +624,19 @@ impl World {
         let destination = self.teleport_position(id, camera, forward, max)?;
         let half = self.movement.motors.get(&id)?.body().0;
         let before = self.movement.statues[&id].current;
-        self.override_position(srv, id, (destination + Vector::y() * half).into());
+        let player = Player(id);
+        let position = <[f32; 3]>::from(destination + Vector::y() * half).into();
+        let asked = ask!(self, srv, Scp173Teleporting { player, position })?;
+        let position = crate::plugins::point(asked.position);
+        let destination = Vector::from(position) - Vector::y() * half;
+        self.override_position(srv, id, position);
         self.movement.statues.get_mut(&id).unwrap().initial_stop = now;
         let ids = self.hub_ids();
         self.update_173_observers(srv, id, &ids);
         if before == self.movement.statues[&id].current {
             self.sync_173(srv, id, BLINK_TIMER, Recipients::Ready);
         }
+        tell!(self, srv, Scp173Teleported { player, position: asked.position });
         Some(destination)
     }
 
@@ -705,6 +736,10 @@ impl World {
         ) else {
             return;
         };
+        let player = Player(id);
+        if !allowed!(self, srv, Scp173PlacingTantrum { player }) {
+            return;
+        }
         self.movement
             .statues
             .get_mut(&id)
@@ -717,6 +752,7 @@ impl World {
             return;
         };
         self.register_tantrum_with_teslas(srv, id, net);
+        tell!(self, srv, Scp173PlacedTantrum { player, hazard: Hazard(net) });
     }
 
     pub(crate) fn scp173_input(
@@ -814,6 +850,37 @@ mod tests {
         }
         let outgoing = l.outgoing(a, crate::subroutines::MESSAGE);
         assert!(!outgoing.is_empty());
+    }
+
+    #[tokio::test]
+    async fn plugins_forbid_and_redirect_blinks() {
+        use crate::plugins::tests::Spy;
+        use sl_plugin::events::{Scp173Teleported, Scp173Teleporting};
+        let mut l = Lobby::new(1, Default::default()).await;
+        l.world.generate_layout(&mut l.server, 1);
+        let a = l.players[0];
+        let spy = Spy::new(&mut l);
+        l.plugin(|| sl_plugin::api::Player(a).spawn_as(Role::Scp173));
+        let start = l.server.identity(a).unwrap().position;
+        let blink = |l: &mut Lobby| {
+            let st = l.world.movement.statues.get_mut(&a).unwrap();
+            (st.initial_stop, st.end_sustain) = (-100., -1.);
+            // Whichever way there is floor to stand on.
+            let found = (0..16).find_map(|i| {
+                let (x, z) = (i as f32 * std::f32::consts::TAU / 16.).sin_cos();
+                l.world.try_blink(&mut l.server, a, Vector::new(x, -0.4, z).normalize(), 6.)
+            });
+            (found.is_some(), l.server.identity(a).unwrap().position)
+        };
+        spy.on(|e: &mut Scp173Teleporting| e.cancel());
+        assert_eq!(blink(&mut l), (false, start));
+        assert!(!spy.took::<Scp173Teleporting>().is_empty() && spy.took::<Scp173Teleported>().is_empty());
+        spy.on(|_: &mut Scp173Teleporting| {});
+        let (moved, there) = blink(&mut l);
+        assert!(moved && there != start);
+        assert_eq!(crate::plugins::point(spy.took::<Scp173Teleported>()[0].position), there);
+        spy.on(move |e: &mut Scp173Teleporting| e.position = start.into());
+        assert_eq!(blink(&mut l), (true, start));
     }
 
     #[tokio::test]

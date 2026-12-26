@@ -4,6 +4,7 @@ use crate::{roles::RoleChangeReason, stats::StatId};
 use rapier3d::prelude::Vector;
 use sl_core::Server;
 use sl_mirror::{NetworkReader, NetworkWriter};
+use sl_plugin::api::{Player, Ragdoll};
 
 const RESURRECT: &str = "Scp049ResurrectAbility";
 const CONSUME: &str = "ZombieConsumeAbility";
@@ -160,6 +161,16 @@ impl World {
         } else {
             self.consume_error(id, net)
         };
+        let (player, ragdoll) = (Player(id), Ragdoll(net));
+        let allowed = error != 0
+            || if doctor {
+                let target = Some(self.deaths.ragdolls[&net].hub).filter(|h| self.sessions.contains_key(h));
+                allowed!(self, srv, Scp049StartingResurrection { player, ragdoll, target: target.map(Player) })
+            } else {
+                allowed!(self, srv, Scp0492ConsumingCorpse { player, ragdoll })
+            };
+        // ResurrectError.TargetInvalid and ConsumeError.TargetNotValid.
+        let error = if allowed { error } else if doctor { 5 } else { 3 };
         if error == 0 {
             let m = self.movement.motors.get_mut(&id).unwrap();
             m.corpse = CorpseAction {
@@ -189,7 +200,11 @@ impl World {
             if srv.local_time() < m.corpse.completion {
                 return;
             }
-            if doctor {
+            let (player, ragdoll) = (Player(id), Ragdoll(net));
+            let hub = self.deaths.ragdolls.get(&net).map_or(0, |body| body.hub);
+            if doctor && !allowed!(self, srv, Scp049Resurrecting { player, ragdoll, target: Player(hub) }) {
+                // The corpse stays.
+            } else if doctor {
                 let body = &self.deaths.ragdolls[&net];
                 let owner = body.hub;
                 let next = if crate::movement::visibility::flamingo(body.role) {
@@ -231,6 +246,7 @@ impl World {
                     self.override_position(srv, owner, srv.identity(id).unwrap().position);
                 }
                 srv.destroy(net, self);
+                tell!(self, srv, Scp049Resurrected { player, target: Player(owner) });
             } else {
                 let already_consumed = self
                     .deaths
@@ -239,6 +255,7 @@ impl World {
                     .is_some_and(|r| std::mem::replace(&mut r.consumed, true));
                 if !already_consumed {
                     self.stats_mut(id).heal(100.);
+                    tell!(self, srv, Scp0492ConsumedCorpse { player, ragdoll });
                 }
             }
         }

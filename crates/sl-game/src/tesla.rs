@@ -10,6 +10,7 @@ use crate::{
 };
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, sync, NetworkWriter, Result};
+use sl_plugin::{api::{Player, Tesla}, events::TeslaTriggering};
 
 // Serialized TeslaGate fields, identical in every gate prefab
 // (resources.assets 85557/85558, sharedassets2 391456/392873/412250).
@@ -166,7 +167,9 @@ impl World {
             }
             let gate = &self.teslas.gates[index];
             let mut idle = false;
-            let mut trigger = false;
+            // Everybody close enough, if plugins want to choose.
+            let choose = self.wants::<TeslaTriggering>();
+            let mut near = Vec::new();
             for &id in &hubs {
                 if !self.current_role(id).is_some_and(|r| r.role.is_alive()) {
                     continue;
@@ -174,12 +177,17 @@ impl World {
                 if !idle {
                     idle = self.tesla_idle_range(srv, id, gate);
                 }
-                if !trigger && !gate.in_progress() && self.tesla_player_in_range(srv, id, gate) {
-                    trigger = true;
+                if (choose || near.is_empty()) && !gate.in_progress() && self.tesla_player_in_range(srv, id, gate) {
+                    near.push(id);
                 }
             }
-            if trigger {
-                self.tesla_server_side_code(srv, index);
+            let tesla = Tesla(index as u32);
+            for player in near.into_iter().map(Player) {
+                if allowed!(self, srv, TeslaTriggering { player, tesla }) {
+                    self.tesla_server_side_code(srv, index);
+                    tell!(self, srv, TeslaTriggered { player, tesla });
+                    break;
+                }
             }
             if idle != self.teslas.gates[index].idling {
                 self.teslas.gates[index].idling = idle;

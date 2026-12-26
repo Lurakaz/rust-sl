@@ -17,6 +17,7 @@ use crate::{
 use rapier3d::prelude::{Ball, Vector};
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, rpc::function_hash, NetworkWriter};
+use sl_plugin::api::{self, ExplosionKind, Player};
 use std::collections::VecDeque;
 
 const EXPLOSION: &str = "Utils.ExplosionUtils+GrenadeExplosionMessage";
@@ -163,29 +164,26 @@ impl World {
         let Some(live) = self.inventory.throwables.projectiles.get(&net) else {
             return;
         };
-        let (kind, class, played) = (live.kind, live.class, live.played);
+        let (kind, class) = (live.kind, live.class);
         // ServerActivate is empty.
         if class == Class::Flyby {
             return;
         }
-        let fuse = projectile(kind).and_then(|p| p.fuse).unwrap_or(0.);
-        let now = self.inventory.throwables.time;
-        self.inventory
-            .throwables
-            .projectiles
-            .get_mut(&net)
-            .unwrap()
-            .target = Some(now + f64::from(fuse));
-        let synced = srv.local_time() + f64::from(fuse);
-        let extra = if class == Class::Scp2176 {
-            Extra::Scp2176(synced, played)
-        } else {
-            Extra::Timed(synced)
-        };
-        self.set_pickup_extra(net, extra);
+        self.set_fuse(srv, net, projectile(kind).and_then(|p| p.fuse).unwrap_or(0.));
         if class == Class::Scp2176 {
             self.lock_pickup(net);
         }
+    }
+    /// TimeGrenade.TargetTime.
+    pub(super) fn set_fuse(&mut self, srv: &Server, net: u32, seconds: f32) {
+        let now = self.inventory.throwables.time;
+        let Some(live) = self.inventory.throwables.projectiles.get_mut(&net).filter(|l| l.class != Class::Flyby) else {
+            return;
+        };
+        live.target = Some(now + f64::from(seconds));
+        let synced = srv.local_time() + f64::from(seconds);
+        let extra = if live.class == Class::Scp2176 { Extra::Scp2176(synced, live.played) } else { Extra::Timed(synced) };
+        self.set_pickup_extra(net, extra);
     }
 
     fn lock_pickup(&mut self, net: u32) {
@@ -313,6 +311,17 @@ impl World {
         let Some(position) = self.projectile_position(net) else {
             return;
         };
+        let (kind, player) = (live.kind, live.owner.hub.map(Player));
+        let position = <[f32; 3]>::from(position).into();
+        let pickup = api::Pickup(net);
+        let Some(asked) = ask!(self, srv, ProjectileExploding { pickup, kind, player, position }) else {
+            // It stays as a dud.
+            if let Some(live) = self.inventory.throwables.projectiles.get_mut(&net) {
+                live.target = None;
+            }
+            return;
+        };
+        let position = Vector::from(crate::plugins::point(asked.position));
         match live.class {
             Class::Explosion => {
                 self.spawn_explosion_effect(srv, position, live.kind);
@@ -339,6 +348,7 @@ impl World {
             }
             Class::Flyby => {}
         }
+        tell!(self, srv, ProjectileExploded { kind, player, position: asked.position });
     }
 
     fn projectile_position(&self, net: u32) -> Option<Vector<f32>> {
@@ -391,6 +401,13 @@ impl World {
         settings: &Explosion,
         kind: u8,
     ) {
+        let player = attacker.hub.map(Player);
+        let shown = ExplosionKind::from_index(kind.into()).unwrap_or(ExplosionKind::Custom);
+        let position = <[f32; 3]>::from(position).into();
+        let Some(asked) = ask!(self, srv, ExplosionSpawning { player, position, kind: shown }) else {
+            return;
+        };
+        let position = Vector::from(crate::plugins::point(asked.position));
         // ExplosionGrenade.OnExploded subscribers.
         self.hazards_exploded(srv, position.into());
         let radius = settings.radius;
@@ -485,7 +502,7 @@ impl World {
         for pane in panes {
             let damage = evaluate(&settings.damage, (pane.center - position).norm());
             if damage > 0. {
-                self.damage_window(pane.window, damage, Some(attacker));
+                self.damage_window(srv, pane.window, damage, Some(attacker));
             }
         }
         // ExplodeDestructible for a ShootingTarget.
@@ -508,6 +525,7 @@ impl World {
             let damage = evaluate(&settings.door, distance);
             if damage > 0. {
                 self.damage_door(
+                    srv,
                     door,
                     damage,
                     crate::layout::doors::damage::GRENADE,
@@ -555,6 +573,7 @@ impl World {
             body.velocity += dir * (settings.force / mass) * (1. - distance / radius);
             body.wake();
         }
+        tell!(self, srv, ExplosionSpawned { player, position: asked.position, kind: shown });
     }
 
     /// StatusEffectBase.ServerSetState through EnableEffect(duration, addDuration: true).
@@ -992,7 +1011,7 @@ impl World {
             if bounced {
                 let velocity = (p1 - p0).norm() / total;
                 ball.speed = velocity;
-                self.register_bounce(&mut ball, net, settings, p0);
+                self.register_bounce(srv, &mut ball, net, settings, p0);
             }
             let fall = |e: f32| ball.prev.vertical * e + GRAVITY / 2. * e * e;
             let correction = p1.y - p0.y - fall(total);
@@ -1060,6 +1079,7 @@ impl World {
     /// Scp018Projectile.RegisterBounce: glass and doors inside the bounce hitreg sphere.
     fn register_bounce(
         &mut self,
+        srv: &mut Server,
         ball: &mut BallPhysics,
         net: u32,
         settings: &super::throwables::Scp018,
@@ -1069,10 +1089,11 @@ impl World {
         let attacker = self.inventory.throwables.projectiles[&net].owner.clone();
         let owner = attacker.hub;
         for pane in self.layout.scene.glass_in_sphere(point, settings.hitreg) {
-            self.damage_window(pane.window, damage, Some(&attacker));
+            self.damage_window(srv, pane.window, damage, Some(&attacker));
         }
         for door in self.doors_in_sphere(point.into(), settings.hitreg) {
             self.damage_door(
+                srv,
                 door,
                 damage * settings.door,
                 crate::layout::doors::damage::GRENADE,
@@ -1146,7 +1167,7 @@ mod tests {
         let mut ball = l.world.inventory.throwables.projectiles[&net].ball.clone().unwrap();
         ball.speed = 30.;
         let ball_settings = l.world.ball_settings(net).unwrap();
-        l.world.register_bounce(&mut ball, net, ball_settings, from + dir * 0.45);
+        l.world.register_bounce(&mut l.server, &mut ball, net, ball_settings, from + dir * 0.45);
         assert!(l.world.window_health(window) <= 0.);
         l.world.destroy_pickup(&mut l.server, net);
         // CollisionDetectionPickup: 0.5 kg at 10 m/s carry 25 J, 10 damage.

@@ -313,7 +313,7 @@ impl World {
             }
         }
         let mut result =
-            attack.strike_windows(self, id, DETECTION_OFFSET, DETECTION_RADIUS, peck_damage(role));
+            attack.strike_windows(self, srv, id, DETECTION_OFFSET, DETECTION_RADIUS, peck_damage(role));
         if let Some((_, target)) = best {
             let scp = self.current_role(target).is_some_and(|r| r.role.team() == Team::Scps);
             let damage = peck_damage(role) * if scp { SCP_DAMAGE_MULTIPLIER } else { 1. };
@@ -351,7 +351,7 @@ impl World {
         if self.doors.list[door].vars.target {
             return false;
         }
-        if self.damage_door(door, DOOR_DAMAGE, doors::damage::SCP_096, Some(id)) {
+        if self.damage_door(srv, door, DOOR_DAMAGE, doors::damage::SCP_096, Some(id)) {
             self.sized_hitmarker(srv, id, DOOR_DAMAGE, true);
             return true;
         }

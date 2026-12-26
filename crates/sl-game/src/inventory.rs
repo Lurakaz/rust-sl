@@ -10,6 +10,7 @@ use crate::{
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkWriter};
+use sl_plugin::api::{self, Player};
 use std::sync::OnceLock;
 pub(crate) mod distributor;
 pub(crate) mod lockers;
@@ -61,97 +62,7 @@ const CATEGORY_MEDICAL: u8 = 2;
 /// Scp1853 is the only IHeavyItemPenaltyImmunity effect (effect index 0).
 const SCP1853: usize = 0;
 
-macro_rules! item_types {
-    ($($name:ident),* $(,)?) => {
-        /// ItemType. `None` is -1 and the rest count up from zero.
-        #[repr(i32)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        // Most types are only reached through loadouts, commands and data.
-        #[allow(dead_code)]
-        pub enum ItemType { None = -1, $($name),* }
-        impl ItemType {
-            const ALL: &'static [ItemType] = &[$(ItemType::$name),*];
-            pub fn all() -> impl Iterator<Item = Self> {
-                Self::ALL.iter().copied()
-            }
-            pub fn from_i32(value: i32) -> Option<Self> {
-                usize::try_from(value).ok().and_then(|i| Self::ALL.get(i).copied())
-            }
-        }
-    };
-}
-item_types!(
-    KeycardJanitor,
-    KeycardScientist,
-    KeycardResearchCoordinator,
-    KeycardZoneManager,
-    KeycardGuard,
-    KeycardMTFPrivate,
-    KeycardContainmentEngineer,
-    KeycardMTFOperative,
-    KeycardMTFCaptain,
-    KeycardFacilityManager,
-    KeycardChaosInsurgency,
-    KeycardO5,
-    Radio,
-    GunCOM15,
-    Medkit,
-    Flashlight,
-    MicroHID,
-    SCP500,
-    SCP207,
-    Ammo12gauge,
-    GunE11SR,
-    GunCrossvec,
-    Ammo556x45,
-    GunFSP9,
-    GunLogicer,
-    GrenadeHE,
-    GrenadeFlash,
-    Ammo44cal,
-    Ammo762x39,
-    Ammo9x19,
-    GunCOM18,
-    SCP018,
-    SCP268,
-    Adrenaline,
-    Painkillers,
-    Coin,
-    ArmorLight,
-    ArmorCombat,
-    ArmorHeavy,
-    GunRevolver,
-    GunAK,
-    GunShotgun,
-    SCP330,
-    SCP2176,
-    SCP244a,
-    SCP244b,
-    SCP1853,
-    ParticleDisruptor,
-    GunCom45,
-    SCP1576,
-    Jailbird,
-    AntiSCP207,
-    GunFRMG0,
-    GunA7,
-    Lantern,
-    SCP1344,
-    Snowball,
-    Coal,
-    SpecialCoal,
-    SCP1507Tape,
-    DebugRagdollMover,
-    SurfaceAccessPass,
-    GunSCP127,
-    KeycardCustomTaskForce,
-    KeycardCustomSite02,
-    KeycardCustomManagement,
-    KeycardCustomMetalCase,
-    MarshmallowItem,
-    SCP1509,
-    Scp021J,
-);
+pub use sl_plugin::types::{AddReason, ItemType};
 
 #[derive(Deserialize)]
 // The ammo and category limits apply once pickups and drops exist.
@@ -233,19 +144,17 @@ pub(crate) fn template(item: ItemType) -> Option<&'static Template> {
         .get(&(item as i32))
 }
 
-impl ItemType {
-    /// InventoryItemLoader.AvailableItems: an IHolidayItem outside of its
-    /// TargetHolidays is never loaded, since this build is no development build.
-    pub(crate) fn available(self, holiday: crate::Holiday) -> bool {
-        use crate::Holiday::{Christmas, Halloween};
-        match self {
-            ItemType::None => false,
-            ItemType::Snowball | ItemType::Coal | ItemType::SpecialCoal | ItemType::SCP1507Tape | ItemType::Scp021J => {
-                matches!(holiday, Christmas)
-            }
-            ItemType::MarshmallowItem => matches!(holiday, Christmas | Halloween),
-            _ => true,
+/// InventoryItemLoader.AvailableItems: an IHolidayItem outside of its
+/// TargetHolidays is never loaded, since this build is no development build.
+pub(crate) fn available(item: ItemType, holiday: crate::Holiday) -> bool {
+    use crate::Holiday::{Christmas, Halloween};
+    match item {
+        ItemType::None => false,
+        ItemType::Snowball | ItemType::Coal | ItemType::SpecialCoal | ItemType::SCP1507Tape | ItemType::Scp021J => {
+            matches!(holiday, Christmas)
         }
+        ItemType::MarshmallowItem => matches!(holiday, Christmas | Halloween),
+        _ => true,
     }
 }
 
@@ -351,19 +260,6 @@ pub fn loadout(role: Role) -> Option<Loadout> {
         ),
         _ => return Option::None,
     })
-}
-
-/// ItemAddReason.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum AddReason {
-    Undefined,
-    PickedUp,
-    AdminCommand,
-    StartingItem,
-    Scp914Upgrade,
-    StatusEffect,
-    Scp2536,
 }
 
 /// An ItemBase instance in a player's inventory.
@@ -512,7 +408,7 @@ impl World {
             ItemType::SCP1507Tape => return self.tape_command(srv, id, serial),
             ItemType::MarshmallowItem => return self.marshmallow_command(srv, id, serial, payload),
             ItemType::MicroHID => return self.micro_command(srv, id, serial, payload),
-            kind if keycards::is_keycard(kind) => return self.keycard_command(srv, serial, kind, payload),
+            kind if keycards::is_keycard(kind) => return self.keycard_command(srv, id, serial, kind, payload),
             _ => return self.process_firearm_sync(srv, id, serial, item.kind, payload),
         }
         if self.has_block(id, crate::blockers::blocked::ITEM_PRIMARY_ACTION) {
@@ -527,14 +423,18 @@ impl World {
             return;
         }
         *last = self.uptime;
+        let (player, item) = (Player(id), api::Item(serial.into()));
+        let tails = crate::unity_random::stream().value() >= 0.5;
+        let Some(asked) = ask!(self, srv, PlayerFlippingCoin { player, item, tails }) else { return };
         let mut w = NetworkWriter::with_capacity(7);
         w.write_u16(sl_mirror::message_id(AUTOSYNC));
         w.write_u16(serial);
         w.write_u8(kind);
         w.write_u8(1);
-        w.write_bool(crate::unity_random::stream().value() >= 0.5);
+        w.write_bool(asked.tails);
         self.animation_cue(crate::movement::bodies::Cue::Coin(serial));
         self.send_to_ready(srv, w.as_slice());
+        tell!(self, srv, PlayerFlippedCoin { player, item, tails: asked.tails });
     }
 
     /// BodyArmorUtils.TryGetBodyArmor returns the first armor in dictionary order.
@@ -574,7 +474,7 @@ impl World {
         reason: AddReason,
         serial: u16,
     ) -> Option<u16> {
-        let template = template(kind).filter(|_| kind.available(self.holiday));
+        let template = template(kind).filter(|_| available(kind, self.holiday));
         let full = self
             .inventory(id)
             .is_some_and(|inv| inv.items.len() >= MAX_SLOTS);
@@ -753,6 +653,13 @@ impl World {
         role: Role,
         reset: bool,
     ) {
+        let (items, ammo) = loadout(role).unwrap_or_default();
+        let player = Player(id);
+        let (mut items, mut ammo, mut reset) = (items.to_vec(), ammo.to_vec(), reset);
+        if role.team() != Team::Dead && role != Role::None {
+            let Some(asked) = ask!(self, srv, PlayerReceivingLoadout { player, items, ammo, clear: reset }) else { return };
+            (items, ammo, reset) = (asked.items, asked.ammo, asked.clear);
+        }
         if reset {
             while let Some((serial, _)) = self.inventory(id).and_then(|inv| inv.items.iter().next())
             {
@@ -762,14 +669,15 @@ impl World {
             inv.ammo.clear();
             inv.send_ammo = true;
         }
-        let Some((items, ammo)) = loadout(role) else {
-            return;
-        };
-        for &(kind, amount) in ammo {
+        ammo.retain(|a| a.0.is_ammo());
+        for &(kind, amount) in &ammo {
             self.server_add_ammo(id, kind, i32::from(amount));
         }
-        for &kind in items {
+        for &kind in &items {
             self.server_add_item(srv, id, kind);
+        }
+        if role.team() != Team::Dead && role != Role::None {
+            tell!(self, srv, PlayerReceivedLoadout { player, items, ammo, clear: reset });
         }
     }
 
@@ -802,6 +710,11 @@ impl World {
         } else {
             return;
         };
+        let handle = |serial: u16| (serial != 0).then_some(api::Item(serial.into()));
+        let (player, old, new) = (Player(id), handle(cur), handle(item.1));
+        if !allowed!(self, srv, PlayerChangingItem { player, old, item: new }) {
+            return;
+        }
         self.holster_firearm(srv, id, cur);
         self.equip_firearm(srv, id, item.1);
         if item.0 == ItemType::Radio as i32 {
@@ -814,6 +727,7 @@ impl World {
         if let Some(next) = next {
             self.light_equipped(srv, equipped, next.kind);
         }
+        tell!(self, srv, PlayerChangedItem { player, old, item: new });
         // WhiteCandy drops whatever its owner selects.
         if equipped != 0 && self.effect(id, effects::index::WHITE_CANDY) != 0 {
             self.server_drop_item(srv, id, equipped);

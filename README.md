@@ -27,10 +27,14 @@ the memory and starts in under a second. [Full benchmark →](#performance)
 > rust-sl is an independent project and is not affiliated with or endorsed by Northwood Studios.
 > It ships no game files. The data in [`data/`](data/) is extracted from a local install of the
 > dedicated server with the tools in [`tools/asset-dump/`](tools/asset-dump/).
+>
+> Something is broken on a rust-sl server? [Report it here](https://github.com/rustsl-labs/rust-sl/issues),
+> not to Northwood. They don't make rust-sl and can't fix it.
 
 ## Contents
 
 - [Quick start](#quick-start)
+- [Plugins](#plugins)
 - [Status](#status)
 - [Performance](#performance)
 - [Architecture](#architecture)
@@ -79,6 +83,35 @@ Run `overseer --help` for the options. Arguments after `--` go to `sl-server` un
 Logging goes through `tracing`. For example, `RUST_LOG=info,fpc=debug` also logs why position
 updates were rejected or corrected.
 
+## Plugins
+
+Plugins are native libraries written in Rust. They run inside the server, without .NET, and use
+safe code only:
+
+```rust
+fn enable(config: Config, hooks: &mut Hooks<Self>) -> Result<Self> {
+    hooks.on(|_, e: &mut PlayerHurting| {
+        if e.player.role() == RoleTypeId::Tutorial {
+            e.cancel();
+        }
+    });
+    hooks.command(Command::new("lights").permission("lights.use"), |_, _| {
+        map::black_out(None, 10.);
+        Ok("Lights out.".into())
+    });
+    Ok(Self { config })
+}
+```
+
+The API has about 300 events, most of which can be cancelled or changed, and functions for players,
+items, doors, lifts, rooms, toys, the round, the warhead, C.A.S.S.I.E., respawn waves, SCP-914 and
+more. Plugins get commands with permissions, settings files, timers, background tasks and entries in
+the settings menu of the players. Drop the library in `RustSL/plugins/<port>` and restart, or use
+`plugins reload`.
+
+[`docs/PLUGINS.md`](docs/PLUGINS.md) explains how to install and write them, and
+[`plugins/example`](plugins/example/src/lib.rs) is a complete one.
+
 ## Status
 
 Everything below is implemented and reviewed against the decompiled source. What is missing is
@@ -89,7 +122,7 @@ under [Known limitations](#known-limitations), and the per-subsystem details are
 |---|---|
 | Networking | LiteNetLib (6 channels, fragmentation, A2S), Mirror runtime, central auth, preauth |
 | Players | connection, bans, mutes, whitelist, reserved slots, Remote Admin, dummies, admin toys |
-| Operation | server console, Query server, server logs, round metrics, UPnP port forwarding |
+| Operation | server console, Query server, server logs, round metrics, UPnP port forwarding, native plugins |
 | World | map generation, doors that crush, lifts, SCP-914, lockers, lighting, generators, intercom, phones, CASSIE, tesla gates, pocket dimension, warhead, decontamination |
 | Gameplay | all roles and damage handlers, first-person movement, ragdolls, respawn waves |
 | SCPs | 049, 049-2, 079, 096, 106, 173, 939, 953, 1507, 3114 |
@@ -191,6 +224,8 @@ python3 tools/bench/report.py results
 | [`sl-physics`](crates/sl-physics) | PhysX 4.1 scene for capsules, queries, ragdolls and pickups | Unity physics |
 | [`sl-game`](crates/sl-game) | Everything else: players, permissions, map, roles, movement, items, SCPs | `Northwood.SCPSL` |
 | [`sl-server`](crates/sl-server) | The binary: arguments, startup sequence, main loop, shutdown | `ServerStatic`, `CustomNetworkManager` |
+| [`sl-plugin`](crates/sl-plugin) | What plugins are written with: events, handles, commands, timers | `LabApi` |
+| [`sl-plugins`](crates/sl-plugins) | Loads the plugin libraries and runs their handlers | `LabApi.Loader` |
 
 The project follows four rules:
 - **Wire compatibility is exact.** Message IDs, field order, dirty masks, channels and timings
@@ -240,8 +275,8 @@ The file formats are described in [`data/README.md`](data/README.md).
 - **No public server list.** The public source does not include public server list
   registration or verification, and `!verify` and the other `!` central commands answer that the
   feature isn't included. It stays out until Northwood approves it.
-- **Plugin support is not available yet.** There is no plugin API, so LabAPI and EXILED plugins
-  can't be loaded.
+- **LabAPI and EXILED plugins don't load.** They are .NET assemblies made for the official
+  server. rust-sl has its own [plugin API](#plugins) for Rust.
 - **Look-at and hand IK** on hitboxes use an in-house solver, because Unity's is closed source.
 - **PhysX version.** rust-sl builds PhysX 4.1.1 and the game uses 4.1.2.
 - **Holiday content** follows the original holiday checks and is off in the stock 15.0 build.
@@ -257,7 +292,11 @@ licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4
 modify and share it for non-commercial purposes with attribution, and derivatives must use the
 same license. See [`LICENSE`](LICENSE).
 
-That license does not cover what comes from the game:
+The plugin API in [`crates/sl-plugin`](crates/sl-plugin) and the example in
+[`plugins/example`](plugins/example) are under [0BSD](crates/sl-plugin/LICENSE) instead, which asks
+for nothing, not even credit.
+
+Neither license covers what comes from the game:
 
 - **Data.** The files in [`data/`](data/) are extracted from the SCP: Secret Laboratory dedicated
   server by Northwood Studios and converted to other formats. Most of the game's assets are under
@@ -265,6 +304,7 @@ That license does not cover what comes from the game:
   game lists the exceptions. Those terms apply to the data, not the ones above.
 - **Code.** The source code of the original server is Copyright © Hubert Moszka Northwood, all
   rights reserved. rust-sl follows its decompiled logic, and nothing here grants rights to it.
+  Northwood keeps the copyright to whatever in rust-sl derives from it.
 
 <sub>SCP: Secret Laboratory is a trademark of Northwood Studios. This project is not affiliated
 with or endorsed by Northwood Studios.</sub>

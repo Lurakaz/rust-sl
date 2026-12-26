@@ -112,6 +112,10 @@ impl Equipped {
                 if gun.reload_required || self.disruptor.firing() || gun.stored() == 0 {
                     return;
                 }
+                if !c.may_shoot() {
+                    c.send(DISRUPTOR, &[4]);
+                    return;
+                }
                 let (single, last) = (*single != 0, gun.stored() == 1);
                 c.send(DISRUPTOR, &[3, single.into(), last.into()]);
                 // StartFiring.
@@ -128,6 +132,7 @@ impl Equipped {
                 c.play_gunshot(clips[2 + usize::from(last)]);
                 c.play(clips[usize::from(last)], NO_DUCKING, 15., 1.);
                 c.modify_mag(-1);
+                c.tell_shot();
             }
             [7, shot @ ..] => {
                 if let Some(shot) = c.world.read_shot(c.srv, c.id, &mut NetworkReader::new(shot)) {

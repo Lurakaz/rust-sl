@@ -12,6 +12,7 @@ use rand::seq::SliceRandom;
 use serde::Deserialize;
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkReader, NetworkWriter};
+use sl_plugin::api::{self, Player};
 use std::{
     collections::BTreeMap,
     sync::OnceLock,
@@ -187,16 +188,28 @@ impl World {
         self.send_to_ready(srv, autosync(serial, kind, msg::INSPECT, &[state.into()]).as_slice());
     }
 
+    /// Asks the plugins if a player may look at an item, and tells them.
+    pub(super) fn may_inspect(&mut self, srv: &mut Server, id: u32, serial: u16) -> bool {
+        let (player, item) = (Player(id), api::Item(serial.into()));
+        let allowed = allowed!(self, srv, PlayerInspectingItem { player, item });
+        if allowed {
+            tell!(self, srv, PlayerInspectedItem { player, item });
+        }
+        allowed
+    }
+
     /// KeycardItem.ServerProcessCmd.
-    pub(super) fn keycard_command(&mut self, srv: &mut Server, serial: u16, kind: ItemType, payload: &[u8]) {
+    pub(super) fn keycard_command(&mut self, srv: &mut Server, id: u32, serial: u16, kind: ItemType, payload: &[u8]) {
         match *payload {
             [msg::CUSTOM, ref custom @ ..] if kind == ItemType::KeycardChaosInsurgency => {
                 self.chaos_command(srv, serial, custom);
             }
             [msg::INSPECT, state, ..]
-                if (state == 0 || !self.inventory.cards.inspecting.contains_key(&serial)) => {
-                    self.keycard_inspect(srv, serial, kind, state != 0);
-                }
+                if state == 0
+                    || (!self.inventory.cards.inspecting.contains_key(&serial) && self.may_inspect(srv, id, serial)) =>
+            {
+                self.keycard_inspect(srv, serial, kind, state != 0);
+            }
             _ => {}
         }
     }

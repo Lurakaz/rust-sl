@@ -10,6 +10,7 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::Player;
 
 type Vec3 = [f32; 3];
 
@@ -197,12 +198,20 @@ impl World {
         let (Some(position), Some(origin)) = (self.fpc_position(srv, id), self.pocket_origin()) else {
             return;
         };
+        let player = Player(id);
+        if !allowed!(self, srv, PlayerEnteringPocket { player }) {
+            self.set_effect(id, POCKET_CORRODING, 0);
+            self.pocket.pocket.remove(&id);
+            self.pocket.capture_override.remove(&id);
+            return;
+        }
         let capture = self.pocket.capture_override.remove(&id).unwrap_or(position);
         self.pocket.capture.insert(id, capture);
         if intensity < NON_TELEPORT_INTENSITY {
             let target = [origin[0], origin[1] + SPAWN_HEIGHT_OFFSET, origin[2]];
             self.override_position(srv, id, target);
         }
+        tell!(self, srv, PlayerEnteredPocket { player });
     }
 
     /// The effect Update loops of PocketCorroding and Corroding, the teleport
@@ -288,11 +297,16 @@ impl World {
                 continue;
             }
             let exit = self.pocket.teleports[i].exit;
-            if (!exit || self.warhead.detonated) && !self.pocket.debug {
-                self.pocket_kill(srv, id);
-            } else if exit || self.pocket.debug {
+            let success = exit && !self.warhead.detonated || self.pocket.debug;
+            let Some(asked) = ask!(self, srv, PlayerLeavingPocket { player: Player(id), success }) else {
+                return;
+            };
+            if asked.success {
                 self.pocket_exit(srv, id);
+            } else {
+                self.pocket_kill(srv, id);
             }
+            tell!(self, srv, PlayerLeftPocket { player: Player(id), success: asked.success });
             return;
         }
     }

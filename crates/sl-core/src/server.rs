@@ -122,6 +122,8 @@ pub struct Server {
     pending: BTreeMap<ConnId, std::collections::VecDeque<PendingBatch>>,
     spawned: BTreeMap<u32, Identity>,
     next_net_id: u32,
+    /// Given to the next spawn instead of a new id.
+    reserved_net_id: Option<u32>,
     /// `DummyNetworkConnection._idGenerator` (static, counts down from 65535).
     next_dummy_id: ConnId,
     /// Registered handler ids -> `requireAuthentication`.
@@ -174,6 +176,7 @@ impl Server {
             pending: BTreeMap::new(),
             spawned: BTreeMap::new(),
             next_net_id: 1,
+            reserved_net_id: None,
             next_dummy_id: 65535,
             handlers: std::collections::HashMap::new(),
             is_loading_scene: false,
@@ -717,9 +720,21 @@ impl Server {
 
     /// `NetworkIdentity.GetNextNetworkId`.
     fn alloc_net_id(&mut self) -> u32 {
+        if let Some(id) = self.reserved_net_id.take() {
+            return id;
+        }
+        self.reserve_net_id()
+    }
+    /// Takes an id for something that spawns later, with [`Self::use_net_id`].
+    pub fn reserve_net_id(&mut self) -> u32 {
         let id = self.next_net_id;
         self.next_net_id = self.next_net_id.wrapping_add(1);
         id
+    }
+    /// The next object to spawn gets this reserved id. False if it cannot.
+    pub fn use_net_id(&mut self, id: Option<u32>) -> bool {
+        self.reserved_net_id = id.filter(|id| (1..self.next_net_id).contains(id) && !self.spawned.contains_key(id));
+        self.reserved_net_id == id
     }
 
     /// `NetworkIdentity.ResetStatics` (round restart).

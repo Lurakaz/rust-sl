@@ -5,9 +5,9 @@ use crate::{
     roles::RoleTypeId as Role,
     World,
 };
-use sl_auth::bans::BanType;
 use sl_config::{FriendlyFireAction as Action, FriendlyFireDetector as Config};
 use sl_core::Server;
+use sl_plugin::types::BanKind;
 
 /// PlayerPermissions.FriendlyFireDetectorImmunity.
 const IMMUNITY: u64 = 1 << 27;
@@ -211,18 +211,14 @@ impl World {
             return;
         }
         let name = self.ban_nickname(target.nickname.as_deref().unwrap_or_default());
-        if let Some(bans) = self.auth.moderation.as_ref().and_then(|m| m.bans()) {
-            let issue = |kind, id: &str| {
-                let result = bans.issue(kind, id, &name, "SERVER CONSOLE", &config.bankick_reason, config.ban_time as u32);
-                if let Err(e) = result {
+        if self.bans().is_ok() {
+            let address = self.auth.config.ip_banning.then_some(known.address);
+            for (kind, id) in [(BanKind::Ip, address), (BanKind::UserId, known.user)] {
+                let Some(id) = id.filter(|id| !id.is_empty()) else { continue };
+                let by = (&*name, "SERVER CONSOLE");
+                if let Err(e) = self.issue_ban(srv, kind, &id, by, &config.bankick_reason, config.ban_time as u32) {
                     tracing::error!("Failed to issue a friendly fire ban: {e}");
                 }
-            };
-            if self.auth.config.ip_banning && !known.address.is_empty() {
-                issue(BanType::Ip, &known.address);
-            }
-            if let Some(user) = known.user.as_deref().filter(|u| !u.is_empty()) {
-                issue(BanType::UserId, user);
             }
         }
         if let Some(s) = hub.and_then(|id| self.sessions.get(&id)) {

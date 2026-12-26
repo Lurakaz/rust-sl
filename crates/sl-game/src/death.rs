@@ -5,11 +5,13 @@ use crate::{HashMap, HashSet};
 use crate::{
     damage::DamageHandler,
     roles::{PlayerRoleManager, RoleChangeReason, RoleTypeId as Role, SpawnPoint},
+    stats::StatId,
     world::{Behaviour, Component},
     World,
 };
 use sl_core::{ComponentMeta, Identity, Server};
 use sl_mirror::{NetworkWriter, Result, WireWrite};
+use sl_plugin::{api::{self, Player}, events::{PlayerDying, RagdollSpawning}};
 pub(crate) mod ragdolls;
 
 /// BasicRagdoll.ClientFreezeRpc. Only plugins invoke it in the stock server.
@@ -33,6 +35,8 @@ pub(crate) struct Deaths {
     pub overwatch_users: HashSet<String>,
     /// RagdollSerialGenerator._lastGenerated.
     ragdoll_serial: u16,
+    /// The name on the next body, if it is not the owner's.
+    body_name: Option<String>,
     pub(crate) skeleton_bodies: bool,
     pub(crate) units: HashMap<u32, u8>,
     /// Spawned ragdolls by net id with their RagdollData.
@@ -198,9 +202,21 @@ impl World {
         id: u32,
         handler: DamageHandler,
     ) -> bool {
-        if self.current_role(id).is_none() {
+        let Some(old) = self.current_role(id).map(|r| r.role) else {
+            return false;
+        };
+        let (player, attacker) = (Player(id), handler.source());
+        if self.wants::<PlayerDying>()
+            && !allowed!(self, srv, PlayerDying { player, attacker, damage: handler.describe() })
+        {
+            let now = srv.local_time();
+            let stats = self.stats_mut(id);
+            if stats.cur(StatId::Health) < 1. {
+                stats.set(StatId::Health, 1., now);
+            }
             return false;
         }
+        let position = srv.identity(id).map(|i| i.position).unwrap_or_default();
         // PlayerStats.OnAnyPlayerDied.
         self.log_death(id, &handler);
         self.metrics_death(id, &handler);
@@ -214,7 +230,7 @@ impl World {
             self.tantrum_kill_reward(srv, id, attacker);
         }
         self.computer_reward(srv, id, &handler);
-        self.cassie_scp_termination(id, &handler);
+        self.cassie_scp_termination(srv, id, &handler);
         self.scp127_player_died(srv, id, &handler);
         self.scp_items_player_died(srv, id);
         self.alarm_player_died(srv, id, &handler);
@@ -239,6 +255,7 @@ impl World {
         );
         let text = format!("You died. Reason: {}", handler.logs_text());
         self.game_console(srv, id, &text, "yellow");
+        tell!(self, srv, PlayerDied { player, attacker, damage: handler.describe(), old, position: position.into() });
         true
     }
 
@@ -258,12 +275,19 @@ impl World {
         let template = crate::templates::template(role, self.holiday)?
             .ragdoll
             .as_ref()?;
+        let player = Player(id);
+        if self.wants::<RagdollSpawning>()
+            && !allowed!(self, srv, RagdollSpawning { player, role, damage: handler.describe() })
+        {
+            return None;
+        }
         let identity = srv.identity(id)?;
         let world: [f32; 3] = std::array::from_fn(|i| identity.position[i] + template.position[i]);
         let rotation = quat_mul(identity.rotation, template.rotation);
         let net = self.spawn_body(srv, id, role, handler, (world, rotation, 1.), false)?;
         let serial = self.deaths.ragdoll_serial;
         self.fox_ragdoll(srv, id, role.is_human(), serial);
+        tell!(self, srv, RagdollSpawned { player, ragdoll: api::Ragdoll(net), damage: handler.describe() });
         Some(net)
     }
 
@@ -333,6 +357,21 @@ impl World {
     ) -> Option<u32> {
         self.spawn_body(srv, id, role, handler, (world, rotation, size), true)
     }
+    /// The body of somebody who never was here.
+    pub(crate) fn spawn_unknown_body(
+        &mut self,
+        srv: &mut Server,
+        role: Role,
+        nickname: &str,
+        handler: &DamageHandler,
+        (world, rotation): ([f32; 3], [f32; 4]),
+    ) -> Option<u32> {
+        self.deaths.body_name = Some(nickname.to_owned());
+        let host = self.host.unwrap_or_default();
+        let net = self.spawn_body(srv, host, role, handler, (world, rotation, 1.), true);
+        self.deaths.body_name = None;
+        net
+    }
 
     fn spawn_body(
         &mut self,
@@ -357,9 +396,8 @@ impl World {
             .layout
             .absolute(point.waypoint, quantized)
             .unwrap_or(world);
-        let nick = self
-            .get::<crate::state::NicknameSync>(id, 3)
-            .map(|n| n.shown());
+        let shown = |world: &Self| world.get::<crate::state::NicknameSync>(id, 3).map(|n| n.shown());
+        let nick = self.deaths.body_name.take().or_else(|| shown(self));
         self.deaths.ragdoll_serial = self.deaths.ragdoll_serial.checked_add(1).unwrap_or(1);
         let scale = template.scale.map(|v| v * size);
         let data = RagdollData {

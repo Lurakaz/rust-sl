@@ -12,6 +12,7 @@ use crate::{
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::{self, Player};
 
 /// UsableItem.TryGetSoundEmissionRange while in use.
 const USABLE_SOUND_RANGE: f32 = 15.;
@@ -170,6 +171,10 @@ impl World {
                 if speed <= 0. {
                     return;
                 }
+                let (player, handle) = (Player(id), api::Item(serial.into()));
+                if !allowed!(self, srv, PlayerUsingItem { player, item: handle, kind: item.kind }) {
+                    return;
+                }
                 let activation = f64::from(data.activation.unwrap_or(f32::MAX) / speed);
                 let handler = self.inventory.usables.handlers.entry(id).or_default();
                 handler.current =
@@ -187,10 +192,14 @@ impl World {
                 };
                 let cancel = usable(current.kind).map_or(0., |u| u.cancel);
                 let speed = self.item_speed_multiplier(id, current.kind);
-                if current.start + f64::from(cancel / speed) > now {
+                let (player, item) = (Player(id), api::Item(current.serial.into()));
+                if current.start + f64::from(cancel / speed) > now
+                    && allowed!(self, srv, PlayerCancellingItem { player, item, kind: current.kind })
+                {
                     self.inventory.usables.handlers.get_mut(&id).unwrap().current = None;
                     self.usable_cancelled(srv, id, current.serial, current.kind);
                     self.send_authenticated(srv, &status(CANCEL, serial));
+                    tell!(self, srv, PlayerCancelledItem { player, item, kind: current.kind });
                 }
             }
             _ => {}
@@ -343,7 +352,7 @@ impl World {
     }
 
     /// Scp330Bag.AddSimpleRegeneration: AnimationCurve.Constant(0, duration, rate).
-    pub(super) fn add_simple_regeneration(&mut self, id: u32, rate: f32, duration: f32) {
+    pub(crate) fn add_simple_regeneration(&mut self, id: u32, rate: f32, duration: f32) {
         let curve = vec![(0., rate, Some(0.), Some(0.)), (duration, rate, Some(0.), Some(0.))];
         let handler = self.inventory.usables.handlers.entry(id).or_default();
         handler.regenerations.push(Regeneration {
@@ -487,6 +496,7 @@ impl World {
         let kind = current.kind;
         self.complete_usable(srv, id, current);
         self.achievements_used(srv, id, kind);
+        tell!(self, srv, PlayerUsedItem { player: Player(id), item: api::Item(current.serial.into()), kind });
     }
 
     /// UsableItem.ServerOnUsingCompleted.
@@ -561,6 +571,8 @@ impl World {
                 if let Some(session) = self.sessions.get(&id) {
                     srv.send_bytes(session.conn, status(CANCEL, current.serial).as_slice(), RELIABLE);
                 }
+                let (player, item) = (Player(id), api::Item(current.serial.into()));
+                tell!(self, srv, PlayerCancelledItem { player, item, kind: current.kind });
                 continue;
             }
             let speed = self.item_speed_multiplier(id, current.kind);

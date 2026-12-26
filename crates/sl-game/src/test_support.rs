@@ -7,6 +7,20 @@ use rapier3d::prelude::Vector;
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_netlib::{NetConfig, NetManager};
 
+/// The bans of a folder.
+pub(crate) struct Store(pub sl_auth::bans::BanHandler);
+impl crate::Moderation for Store {
+    fn verified(&self) -> bool {
+        true
+    }
+    fn bans(&self) -> Option<&sl_auth::bans::BanHandler> {
+        Some(&self.0)
+    }
+    fn muted(&self, _: &str, _: bool) -> bool {
+        false
+    }
+}
+
 pub(crate) struct Lobby {
     pub world: World,
     pub server: Server,
@@ -40,11 +54,9 @@ impl Lobby {
             world.on_add_player(&mut server, peer + 1);
             players.push(server.connection(peer + 1).unwrap().identity.unwrap());
         }
-        Self {
-            world,
-            server,
-            players,
-        }
+        let mut lobby = Self { world, server, players };
+        crate::plugins::tests::Spy::follow_test(&mut lobby);
+        lobby
     }
     /// A lobby in the Christmas facility of a seed.
     pub async fn christmas(count: usize, seed: i32) -> Self {
@@ -99,7 +111,6 @@ impl Lobby {
         let body = crate::movement::replay::client_message(point, state, jump);
         self.receive(id, "PlayerRoles.FirstPersonControl.NetworkMessages.FpcFromClientMessage", &body);
     }
-    /// Drop everything queued so far on every connection.
     /// Puts the camera of a hub at `camera`, looking along the horizontal `dir`.
     pub fn look_along(&mut self, id: u32, camera: Vector<f32>, dir: Vector<f32>) {
         self.server.identity_mut(id).unwrap().position = camera.into();
@@ -110,6 +121,7 @@ impl Lobby {
         let (at, rotation) = self.world.camera_pose(&self.server, id).unwrap();
         assert!((at - camera).norm() < 1e-3 && (rotation * Vector::z() - dir).norm() < 0.02);
     }
+    /// Drop everything queued so far on every connection.
     pub fn drain(&mut self) {
         for &id in &self.players {
             let conn = self.conn(id);

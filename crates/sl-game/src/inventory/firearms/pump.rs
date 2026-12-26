@@ -92,6 +92,9 @@ impl Equipped {
         let pulls = (f32::from(settings.shots) * c.param(19)).round_ties_even().min(cocked.into()) as u8;
         cocked -= pulls;
         let fired = pulls.min(chambered);
+        if !(if fired > 0 { c.may_shoot() } else { c.may_dry_fire() }) {
+            return;
+        }
         for _ in 0..fired {
             chambered -= 1;
             let clips = &c.def.audio.as_ref().unwrap().shots[0].3;
@@ -109,6 +112,7 @@ impl Equipped {
         }
         c.resync_pump();
         if fired == 0 {
+            c.tell_dry_fired();
             return;
         }
         self.limiter.trigger(cooldown);
@@ -118,5 +122,6 @@ impl Equipped {
         for _ in 0..fired {
             self.fire(c, shot, 1);
         }
+        c.tell_shot();
     }
 }

@@ -1,0 +1,11 @@
+[package]
+name = "sl-plugin"
+version.workspace = true
+edition.workspace = true
+license = "0BSD"
+description = "Write native plugins for rust-sl, the SCP: Secret Laboratory server in Rust"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+toml = "1"

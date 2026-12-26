@@ -296,12 +296,25 @@ impl World {
         } else {
             None
         };
+        let (user, reported_user) = (user.to_owned(), reported_user.to_owned());
+        let (player, reported) = (Player(n), Player(target));
+        let reason = if evidence.is_some() {
+            if !allowed!(self, srv, CheaterReporting { player, target: reported, reason: reason.clone() }) {
+                return Ok(());
+            }
+            reason
+        } else {
+            let Some(asked) = ask!(self, srv, PlayerReporting { player, target: reported, reason }) else {
+                return Ok(());
+            };
+            asked.reason
+        };
         let report = Report {
             reporter: Some(n),
             reported: target,
-            reporter_user: user.into(),
+            reporter_user: user,
             reporter_nick: self.nickname(n),
-            reported_user: reported_user.into(),
+            reported_user,
             reported_nick: self.nickname(target),
             reason,
             evidence,
@@ -317,6 +330,11 @@ impl World {
             self.game_console(srv, n, "[REPORTING] Player report successfully sent to local administrators.", "green");
         }
         self.report_notification(srv, &report);
+        if report.global() {
+            tell!(self, srv, CheaterReported { player, target: reported, reason: report.reason.clone() });
+        } else {
+            tell!(self, srv, PlayerReported { player, target: reported, reason: report.reason.clone() });
+        }
         if report.global() || self.auth.config.report_send_using_discord_webhook {
             self.round.events.push(crate::RoundEvent::Report(Box::new(report)));
         }

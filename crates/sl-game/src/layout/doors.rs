@@ -18,6 +18,7 @@ use rapier3d::prelude::{Point, Vector};
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, NetworkWriter, Result};
+use sl_plugin::api::{self, Player};
 
 mod commands;
 pub(crate) mod permissions;
@@ -553,7 +554,7 @@ impl Doors {
         self.objects.get(key).copied()
     }
     /// DoorVariant.DoorName.
-    fn name(&self, door: usize) -> Option<&'static str> {
+    pub(crate) fn name(&self, door: usize) -> Option<&'static str> {
         self.named.iter().find(|(_, &i)| i == door).map(|(name, _)| *name)
     }
     /// DoorNametagExtension.NamedDoors.
@@ -1093,6 +1094,7 @@ impl World {
     /// BreakableDoor.ServerDamage and CheckpointDoor.ServerDamage.
     pub(crate) fn damage_door(
         &mut self,
+        srv: &mut Server,
         i: usize,
         hp: f32,
         kind: u8,
@@ -1102,15 +1104,18 @@ impl World {
             Kind::Checkpoint => {
                 let subs = self.doors.list[i].subs.clone();
                 subs.into_iter().fold(false, |hit, s| {
-                    self.damage_door(s, hp, kind, attacker) | hit
+                    self.damage_door(srv, s, hp, kind, attacker) | hit
                 })
             }
             Kind::Breakable => {
-                let d = &mut self.doors.list[i];
+                let d = &self.doors.list[i];
                 if d.vars.extra[0] || d.cfg.ignored & kind == kind || !d.cfg.breakable {
                     return false;
                 }
-                d.health -= hp;
+                let door = api::Door(i as u32);
+                let Some(asked) = ask!(self, srv, DoorDamaging { door, amount: hp }) else { return false };
+                let d = &mut self.doors.list[i];
+                d.health -= asked.amount;
                 if d.health <= 0. {
                     self.door_set_extra(i, 0, true);
                     self.door_action(i, DoorAction::Destroyed, None);
@@ -1127,22 +1132,28 @@ impl World {
                     let text = format!("{attacker} destroyed {name} door using {kind}.");
                     self.log(crate::server_logs::Module::Door, crate::server_logs::Type::GameEvent, &text);
                 }
+                tell!(self, srv, DoorDamaged { door, amount: asked.amount });
                 true
             }
             _ => false,
         }
     }
     /// BreakableDoor.ServerRepair and CheckpointDoor.ServerRepair.
-    pub(crate) fn repair_door(&mut self, i: usize) -> bool {
+    pub(crate) fn repair_door(&mut self, srv: &mut Server, i: usize) -> bool {
         match self.doors.list[i].kind {
             Kind::Checkpoint => {
                 let subs = self.doors.list[i].subs.clone();
                 subs.into_iter()
-                    .fold(false, |hit, s| self.repair_door(s) | hit)
+                    .fold(false, |hit, s| self.repair_door(srv, s) | hit)
             }
             Kind::Breakable if self.doors.list[i].vars.extra[0] => {
+                let door = api::Door(i as u32);
+                if !allowed!(self, srv, DoorRepairing { door }) {
+                    return false;
+                }
                 self.door_set_extra(i, 0, false);
                 self.doors.list[i].health = self.doors.list[i].cfg.health;
+                tell!(self, srv, DoorRepaired { door });
                 true
             }
             _ => false,
@@ -1381,21 +1392,27 @@ impl World {
         player: u32,
         collider: u8,
     ) {
-        let (can_open, callback) = self.door_permissions(player, i);
+        let (permitted, callback) = self.door_permissions(player, i);
         let _ = collider;
-        if self.doors.list[i].vars.locks > 0 && !self.try_resolve_lock(player, i) {
+        let locked = self.doors.list[i].vars.locks > 0 && !self.try_resolve_lock(player, i);
+        if !locked && !self.doors.allow_interacting(i) {
+            return;
+        }
+        let (by, door) = (Player(player), api::Door(i as u32));
+        let asked = ask!(self, srv, PlayerInteractingDoor { player: by, door, can_open: permitted && !locked });
+        let Some(can_open) = asked.map(|e| e.can_open) else { return };
+        if locked && !can_open {
             if self.doors.list[i].denied <= 0. {
                 self.doors.list[i].denied = DENIED_COOLDOWN;
                 self.lock_bypass_denied(srv, i);
                 self.permission_used(srv, callback, false, &self.door_requester(i));
             }
-            // PlayerEvents.OnInteractedDoor(canOpen: false)
+            tell!(self, srv, PlayerInteractedDoor { player: by, door, can_open });
             return;
         }
         if !self.doors.allow_interacting(i) {
             return;
         }
-        // PlayerEvents.OnInteractingDoor: no plugins change canOpen.
         if can_open {
             let target = !self.doors.list[i].vars.target;
             self.door_set_target(i, target);
@@ -1410,6 +1427,7 @@ impl World {
             self.door_action(i, DoorAction::AccessDenied, Some(player));
             self.permission_used(srv, callback, false, &self.door_requester(i));
         }
+        tell!(self, srv, PlayerInteractedDoor { player: by, door, can_open });
     }
 
     /// DoorVariant.PermissionsPolicy and RequesterLogSignature.
@@ -1444,7 +1462,7 @@ impl World {
         }
     }
     /// PermissionsDenied: the beep, then PlayDeniedButtonAnims(GetCombinedPermissions).
-    fn permissions_denied(&self, srv: &mut Server, i: usize, player: u32) {
+    pub(crate) fn permissions_denied(&self, srv: &mut Server, i: usize, player: u32) {
         let perms = self.combined_permissions(player, i).to_le_bytes();
         match self.doors.list[i].kind {
             Kind::Checkpoint => {

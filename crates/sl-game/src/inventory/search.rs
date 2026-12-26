@@ -8,6 +8,7 @@ use super::{
 use crate::hints::Hint;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::{self, Pickup, Player, Toy};
 
 pub const SESSION: &str = "InventorySystem.Searching.SearchSession";
 pub const INVALIDATION: &str = "InventorySystem.Searching.SearchInvalidation";
@@ -127,6 +128,7 @@ impl World {
     fn handle_abort(&mut self, srv: &mut Server, id: u32, net: u32) {
         if self.searchable_toy(net).is_some() {
             self.toy_event(srv, id, net, "OnSearchAborted");
+            tell!(self, srv, PlayerAbortedToy { player: Player(id), toy: Toy(net) });
         }
         self.release_pickup(net);
     }
@@ -282,7 +284,11 @@ impl World {
         let completor = match (toy, self.pickup(net).map(|p| p.info)) {
             // InvisibleInteractableToy.ServerValidateRequest.
             (Some((duration, locked)), _) => {
-                if locked || duration.is_nan() || duration <= 0. {
+                if locked
+                    || duration.is_nan()
+                    || duration <= 0.
+                    || !allowed!(self, srv, PlayerInteractingToy { player: Player(id), toy: Toy(net) })
+                {
                     self.invalidate_search(srv, id);
                     return;
                 }
@@ -304,6 +310,10 @@ impl World {
                 return;
             }
             (None, Some(info)) => {
+                if !allowed!(self, srv, PlayerSearchingPickup { player: Player(id), pickup: Pickup(net), kind: info.kind }) {
+                    self.invalidate_search(srv, id);
+                    return;
+                }
                 self.set_pickup_info(net, Info { flags: info.flags | Info::IN_USE, ..info });
                 completor(info.kind)
             }
@@ -500,12 +510,26 @@ impl World {
 
     /// ISearchCompletor.Complete.
     fn complete_search(&mut self, srv: &mut Server, id: u32, completor: Completor, net: u32) {
+        let (player, pickup) = (Player(id), Pickup(net));
+        let info = self.pickup(net).map(|p| p.info);
+        if let Some(Info { kind, .. }) = info {
+            if !allowed!(self, srv, PlayerPickingUp { player, pickup, kind }) {
+                self.invalidate_search(srv, id);
+                self.release_pickup(net);
+                return;
+            }
+        }
         self.run_completor(srv, id, completor, net);
         self.search_animation(srv, id);
+        if let Some(Info { kind, serial, .. }) = info {
+            let got = self.inventory(id).is_some_and(|i| i.items.get(serial).is_some());
+            tell!(self, srv, PlayerPickedUp { player, item: got.then_some(api::Item(serial.into())), kind });
+        }
     }
     fn run_completor(&mut self, srv: &mut Server, id: u32, completor: Completor, net: u32) {
         if completor == Completor::Toy {
             self.toy_event(srv, id, net, "OnSearched");
+            tell!(self, srv, PlayerInteractedToy { player: Player(id), toy: Toy(net) });
             return;
         }
         let Some(pickup) = self.pickup(net) else {

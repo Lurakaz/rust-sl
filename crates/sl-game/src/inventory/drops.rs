@@ -7,6 +7,7 @@ use super::{
 use crate::state::Inventory;
 use rapier3d::prelude::Vector;
 use sl_core::Server;
+use sl_plugin::api::{self, Pickup, Player};
 
 /// Ammo types in ServerConfigSynchronizer.AmmoLimitsSync order.
 const AMMO_LIMIT_TYPES: [ItemType; 5] = [
@@ -143,11 +144,23 @@ impl World {
         if !droppable && equipped {
             return;
         }
-        let net = self.server_drop_item(srv, id, serial);
-        self.user_inventory(id).send_items = true;
-        let Some(net) = net.filter(|_| throw) else {
+        let (player, kind) = (Player(id), item.kind);
+        let Some(asked) = ask!(self, srv, PlayerDroppingItem { player, item: api::Item(serial.into()), kind, throw }) else {
+            // The client already took it out of its list.
+            self.user_inventory(id).send_items = true;
             return;
         };
+        let net = self.server_drop_item(srv, id, serial);
+        self.user_inventory(id).send_items = true;
+        if let Some(net) = net {
+            if asked.throw {
+                self.throw_dropped(srv, id, item.kind, net);
+            }
+            tell!(self, srv, PlayerDroppedItem { player, pickup: Pickup(net), kind, throw: asked.throw });
+        }
+    }
+    /// The throw of Inventory.UserCode_CmdDropItem.
+    fn throw_dropped(&mut self, srv: &mut Server, id: u32, kind: ItemType, net: u32) {
         let Some((camera, rotation)) = self.camera_pose(srv, id) else {
             return;
         };
@@ -160,7 +173,7 @@ impl World {
             let sign = if linear[axis] < 0. { -1. } else { 1. };
             linear[axis] = velocity[axis].abs().max(linear[axis].abs()) * sign;
         }
-        let [a, b] = template(item.kind).map_or([[0.; 3]; 2], |t| t.torque);
+        let [a, b] = template(kind).map_or([[0.; 3]; 2], |t| t.torque);
         let lerp = crate::unity_random::stream().value();
         let angular = Vector::from(a) + (Vector::from(b) - Vector::from(a)) * lerp;
         if let Some(body) = self.inventory.pickups.bodies.get_mut(&net) {
@@ -168,6 +181,22 @@ impl World {
             body.velocity = linear;
             body.angular = angular;
             body.wake();
+        }
+    }
+
+    /// Inventory.UserCode_CmdDropAmmo.
+    pub(crate) fn cmd_drop_ammo(&mut self, srv: &mut Server, id: u32, kind: ItemType, amount: u16) {
+        let player = Player(id);
+        let Some(asked) = ask!(self, srv, PlayerDroppingAmmo { player, kind, amount }) else {
+            self.user_inventory(id).send_ammo = true;
+            return;
+        };
+        for net in self.server_drop_ammo(srv, id, kind, asked.amount, true) {
+            let amount = match self.pickup(net).map(|p| p.extra) {
+                Some(super::pickups::Extra::Ammo(amount)) => amount,
+                _ => 0,
+            };
+            tell!(self, srv, PlayerDroppedAmmo { player, kind, amount, pickup: Pickup(net) });
         }
     }
 

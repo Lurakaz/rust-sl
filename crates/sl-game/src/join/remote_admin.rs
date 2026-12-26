@@ -140,7 +140,7 @@ impl World {
         self.get::<NicknameSync>(id, 3)
             .expect("session has a player prefab")
     }
-    fn ra_targets(&self, args: &[&str]) -> (Vec<u32>, Vec<String>) {
+    pub(crate) fn ra_targets(&self, args: &[&str]) -> (Vec<u32>, Vec<String>) {
         if args.is_empty() {
             return Default::default();
         }

@@ -1,6 +1,7 @@
 //! Devices are addressed by their own Mirror IDs, never by camera SyncId.
 use super::{Computer, NetworkReader, Recipients, Server, World};
 use crate::layout::doors::{self, lock, mode};
+use sl_plugin::api::{Door, Player, Room, Tesla};
 
 const LOCK: &str = "Scp079DoorLockChanger";
 const LOCKDOWN: &str = "Scp079LockdownRoomAbility";
@@ -41,16 +42,24 @@ impl World {
             {
                 continue;
             }
-            let recovery = if pc.lost(now) { now } else { now + 10. };
-            self.computers.get_mut(&owner).unwrap().recovery = recovery;
-            self.server_send_rpc(
-                srv,
-                owner,
-                "Scp079LostSignalHandler",
-                Recipients::Ready,
-                |w| w.write_f64(recovery),
-            );
+            let seconds = if pc.lost(now) { 0. } else { 10. };
+            let player = Player(owner);
+            let Some(asked) = ask!(self, srv, Scp079LosingSignal { player, seconds }) else {
+                continue;
+            };
+            let seconds = crate::plugins::finite(asked.seconds).max(0.);
+            self.cut_signal(srv, owner, seconds);
+            tell!(self, srv, Scp079LostSignal { player, seconds });
         }
+    }
+    /// Scp079LostSignalHandler.ServerLoseSignal.
+    pub(crate) fn cut_signal(&mut self, srv: &mut Server, id: u32, seconds: f32) {
+        let recovery = srv.local_time() + f64::from(seconds);
+        let Some(pc) = self.computers.get_mut(&id) else {
+            return;
+        };
+        pc.recovery = recovery;
+        self.server_send_rpc(srv, id, "Scp079LostSignalHandler", Recipients::Ready, |w| w.write_f64(recovery));
     }
     fn computer_door(&self, i: usize, room: usize, locking: bool) -> bool {
         let door = &self.doors.list[i];
@@ -101,7 +110,17 @@ impl World {
         let now = srv.local_time();
         pc.cooldown.trigger(now, 3. + (now - start) * 2.5);
         self.door_change_lock(i, lock::REGULAR_079, false);
-        self.send_lock(srv, id)
+        self.send_lock(srv, id);
+        tell!(self, srv, Scp079UnlockedDoor { player: Player(id), door: Door(i as u32) });
+    }
+    /// The player lets go of the door, which plugins can forbid.
+    fn ask_release(&mut self, srv: &mut Server, id: u32) {
+        let locked = self.computers.get(&id).and_then(|pc| pc.locked);
+        if locked.is_some_and(|(i, _)| {
+            allowed!(self, srv, Scp079UnlockingDoor { player: Player(id), door: Door(i as u32) })
+        }) {
+            self.release_lock(srv, id);
+        }
     }
     fn send_lockdown(&self, srv: &mut Server, id: u32) {
         let pc = &self.computers[&id];
@@ -132,10 +151,12 @@ impl World {
             return;
         }
         if now >= pc.next_lockdown - 10. {
+            let room = Room(pc.lockdown_room as u32);
             for i in std::mem::take(&mut pc.lockdown) {
                 self.door_change_lock(i, lock::LOCKDOWN_079, false)
             }
             self.send_lockdown(srv, id);
+            tell!(self, srv, Scp079UnlockedRoom { player: Player(id), room });
             return;
         }
         for i in pc.lockdown.clone() {
@@ -174,6 +195,7 @@ impl World {
         if pc.lost(now) {
             return;
         }
+        let player = Player(id);
         match class {
             "Scp079TeslaAbility" if pc.aux >= 40. && pc.next_tesla < now => {
                 let Some(i) = self.teslas.gates.iter().position(|g| {
@@ -182,12 +204,17 @@ impl World {
                 }) else {
                     return;
                 };
+                let tesla = Tesla(i as u32);
+                if !allowed!(self, srv, Scp079UsingTesla { player, tesla }) {
+                    return;
+                }
                 let pc = self.computers.get_mut(&id).unwrap();
                 pc.aux -= 40.;
                 pc.next_tesla = now + 5.;
                 pc.marked.insert(cam.room, now);
                 self.tesla_instant_burst(srv, i, crate::tesla::TriggerReason::Scp079);
                 self.server_send_rpc(srv, id, class, Recipients::Owner, |w| w.write_f64(now + 5.));
+                tell!(self, srv, Scp079UsedTesla { player, tesla });
             }
             "Scp079ElevatorStateChanger" if pc.aux >= 15. => {
                 let Ok(group) = r.read_u8() else { return };
@@ -205,8 +232,10 @@ impl World {
                     }
                 }
             }
-            "Scp079DoorLockReleaser" => self.release_lock(srv, id),
+            "Scp079DoorLockReleaser" => self.ask_release(srv, id),
             LOCKDOWN => {
+                let room = Room(cam.room as u32);
+                let mut locked = false;
                 if pc.tier() >= 3 && pc.aux >= 120. && pc.next_lockdown <= now && cam.zone != 4 {
                     let doors: Vec<_> = (0..self.doors.len())
                         .filter(|&i| {
@@ -214,14 +243,19 @@ impl World {
                                 && self.computer_door(i, cam.room, false)
                         })
                         .collect();
-                    if !doors.is_empty() {
+                    locked = !doors.is_empty() && allowed!(self, srv, Scp079LockingRoom { player, room });
+                    if locked {
                         let pc = self.computers.get_mut(&id).unwrap();
                         pc.aux -= 120.;
                         pc.next_lockdown = now + 17.;
                         pc.lockdown = doors;
+                        pc.lockdown_room = cam.room;
                     }
                 }
-                self.send_lockdown(srv, id)
+                self.send_lockdown(srv, id);
+                if locked {
+                    tell!(self, srv, Scp079LockedRoom { player, room });
+                }
             }
             LOCK | "Scp079DoorStateChanger" => {
                 let Ok(net) = r.read_u32() else { return };
@@ -235,7 +269,7 @@ impl World {
                 let open = door.vars.target;
                 if class == LOCK {
                     if pc.locked.is_some_and(|(door, _)| door == i) {
-                        self.release_lock(srv, id);
+                        self.ask_release(srv, id);
                         return;
                     }
                     let cost = if open { 10. } else { pc.closed_cost() };
@@ -244,6 +278,7 @@ impl World {
                         || pc.locked.is_some()
                         || !pc.cooldown.is_ready(now)
                         || door.vars.locks & lock::LOCKDOWN_079 != 0
+                        || !allowed!(self, srv, Scp079LockingDoor { player, door: Door(i as u32) })
                     {
                         return;
                     }
@@ -254,6 +289,7 @@ impl World {
                     self.send_lock(srv, id);
                     self.mark_door(id, i, now);
                     self.door_interaction(srv, id, i);
+                    tell!(self, srv, Scp079LockedDoor { player, door: Door(i as u32) });
                 } else {
                     let mut cost = 10f32;
                     for (flag, amount) in [

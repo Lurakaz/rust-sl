@@ -507,7 +507,7 @@ impl World {
             let damage = damage * bullet.damage_at(hit.distance) / bullet.damage;
             match hit.struck {
                 Struck::Window(window) => {
-                    if self.damage_window(window, damage, Some(&aim.attacker)) {
+                    if self.damage_window(srv, window, damage, Some(&aim.attacker)) {
                         scan.damaged += 1;
                         scan.marker += damage;
                         self.impact(srv, aim, bullet, &hit, origin, false);
@@ -768,7 +768,7 @@ impl World {
                     self.impact(srv, aim, bullet, &hit, origin, allowed);
                 }
                 Struck::Window(window) => {
-                    if self.damage_window(window, damage, Some(&aim.attacker)) {
+                    if self.damage_window(srv, window, damage, Some(&aim.attacker)) {
                         scan.marker += damage;
                         self.impact(srv, aim, bullet, &hit, origin, false);
                     }
@@ -780,7 +780,7 @@ impl World {
             self.impact(srv, aim, bullet, &hit, origin, false);
             if let Struck::Solid(Some(door)) = hit.struck {
                 let kind = crate::layout::doors::damage::PARTICLE_DISRUPTOR;
-                if self.damage_door(door, bullet.damage, kind, aim.id) {
+                if self.damage_door(srv, door, bullet.damage, kind, aim.id) {
                     scan.marker += bullet.damage;
                 }
             }

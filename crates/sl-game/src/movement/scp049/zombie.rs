@@ -39,7 +39,7 @@ impl World {
                 best = Some((score, other));
             }
         }
-        let mut result = attack.strike_windows(self, id, 0.5, 0.7, 40.);
+        let mut result = attack.strike_windows(self, srv, id, 0.5, 0.7, 40.);
         if let Some((_, target)) = best {
             let h = DamageHandler::new(Kind::Scp049(2), 40., self.footprint(id));
             result |= if !self.deal_damage(srv, target, h) {

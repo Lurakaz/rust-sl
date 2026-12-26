@@ -393,10 +393,10 @@ async fn breakable_doors_take_damage_break_and_repair() {
     let health = l.world.doors.list[i].health;
     let primary = l.world.doors.list[i].primary();
     delta(&mut l, primary);
-    assert!(l.world.damage_door(i, 1., damage::GRENADE, None));
+    assert!(l.world.damage_door(&mut l.server, i, 1., damage::GRENADE, None));
     assert_eq!(l.world.doors.list[i].health, health - 1.);
     assert!(!l.world.doors.is_destroyed(i));
-    assert!(l.world.damage_door(i, 65535., damage::SERVER_COMMAND, None));
+    assert!(l.world.damage_door(&mut l.server, i, 65535., damage::SERVER_COMMAND, None));
     assert!(l.world.doors.is_destroyed(i));
     assert_eq!(l.world.doors.exact(i), 1.);
     assert!(!l.world.doors.allow_interacting(i));
@@ -406,28 +406,28 @@ async fn breakable_doors_take_damage_break_and_repair() {
     expected.extend(8u64.to_le_bytes());
     expected.push(1);
     assert_eq!(delta(&mut l, primary), expected);
-    assert!(!l.world.damage_door(i, 1., damage::GRENADE, None));
+    assert!(!l.world.damage_door(&mut l.server, i, 1., damage::GRENADE, None));
     tick(&mut l, DT);
     let (net, component) = l.world.doors.list[i].primary();
     let leaves = l.world.layout.scene.leaves(net, component);
     assert!(!leaves.is_empty() && leaves.iter().all(|l| !l.1));
 
-    assert!(l.world.repair_door(i));
+    assert!(l.world.repair_door(&mut l.server, i));
     assert!(!l.world.doors.is_destroyed(i));
     assert_eq!(l.world.doors.list[i].health, health);
-    assert!(!l.world.repair_door(i));
+    assert!(!l.world.repair_door(&mut l.server, i));
 
     // Ignored damage sources and non-damageable kinds.
     let gate = l.world.doors.named("GATE_B").unwrap();
     assert!(!l
         .world
-        .damage_door(gate, 65535., damage::SERVER_COMMAND, None));
+        .damage_door(&mut l.server, gate, 65535., damage::SERVER_COMMAND, None));
     let cp = find(&l, Kind::Checkpoint, true);
     assert!(l
         .world
-        .damage_door(cp, 65535., damage::SERVER_COMMAND, None));
+        .damage_door(&mut l.server, cp, 65535., damage::SERVER_COMMAND, None));
     assert!(l.world.doors.is_destroyed(cp));
-    assert!(l.world.repair_door(cp));
+    assert!(l.world.repair_door(&mut l.server, cp));
 }
 
 #[tokio::test]

@@ -2,13 +2,14 @@
 mod commands;
 mod objectives;
 
-use crate::HashMap;
+use crate::{HashMap, HashSet};
 use crate::{
     roles::{Faction, PlayerRoleManager, RoleChangeReason, RoleTypeId as Role, Team},
     World,
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::{api::Player, events::WaveRespawning, types::WaveKind};
 use std::fmt::Write;
 
 const TIMER: u8 = 1;
@@ -210,6 +211,29 @@ fn roles(index: usize, count: usize) -> impl Iterator<Item = Role> {
 }
 
 impl World {
+    /// The seconds until a wave may come, and its tokens.
+    pub(crate) fn wave_state(&self, i: usize) -> (f32, i32) {
+        (self.waves.waves[i].remaining(), self.waves.waves[i].tokens)
+    }
+    pub(crate) fn set_wave_time(&mut self, srv: &mut Server, i: usize, seconds: f32) {
+        let wave = &mut self.waves.waves[i];
+        wave.elapsed = wave.interval - seconds;
+        self.wave_update(srv, i, TIMER);
+    }
+    pub(crate) fn set_wave_tokens(&mut self, srv: &mut Server, i: usize, tokens: i32) {
+        self.waves.waves[i].tokens = tokens;
+        self.wave_update(srv, i, TOKENS);
+    }
+    /// Lets a wave set off, if none is on its way.
+    pub(crate) fn call_wave(&mut self, i: usize) {
+        if self.waves_idle() {
+            self.waves.queue = Queue::Selected(i);
+        }
+    }
+    pub(crate) fn influence(&self, faction: Faction) -> f32 {
+        side_of(faction).map_or(0., |side| self.waves.influence[side + 1])
+    }
+
     fn wave_update(&self, srv: &mut Server, i: usize, flags: u8) {
         self.send_authenticated(srv, &self.waves.waves[i].message(i, flags, self.uptime));
     }
@@ -342,6 +366,12 @@ impl World {
                 }
             }
             Queue::Selected(i) if self.spectators().next().is_some() => {
+                let wave = WaveKind::ALL[i];
+                if !allowed!(self, srv, WaveArriving { wave }) {
+                    self.waves.queue = Queue::Idle;
+                    self.reset_timer(srv, i, true);
+                    return;
+                }
                 self.waves.queue = Queue::Spawning(i, now + ANIMATION[i]);
                 if i == 0 {
                     self.start_ntf_arrival(srv);
@@ -361,6 +391,7 @@ impl World {
                     self.wave_update(srv, j, PAUSE);
                 }
                 self.wave_update(srv, i, TRIGGER);
+                tell!(self, srv, WaveArrived { wave });
             }
             Queue::Spawning(i, end) if now >= end && self.spectators().next().is_some() => {
                 self.spawn_wave(srv, i);
@@ -398,13 +429,23 @@ impl World {
         self.wave_update(srv, i, TIMER);
     }
 
-    fn spawn_wave(&mut self, srv: &mut Server, i: usize) {
+    pub(crate) fn spawn_wave(&mut self, srv: &mut Server, i: usize) {
         if i < 2 {
             for j in 0..4 {
                 self.reset_timer(srv, j, j == i);
             }
         }
-        let players = self.eligible_wave_players(i);
+        let wave = WaveKind::ALL[i];
+        let mut players = self.eligible_wave_players(i);
+        let mut respawns = !players.is_empty();
+        if respawns && self.wants::<WaveRespawning>() {
+            let asked = ask!(self, srv, WaveRespawning { wave, players: players.iter().copied().map(Player).collect() });
+            respawns = asked.is_some();
+            players = asked.map_or_else(Vec::new, |e| e.players.into_iter().map(|p| p.0).collect());
+            let mut seen = HashSet::default();
+            players.retain(|id| self.sessions.contains_key(id) && seen.insert(*id));
+            players.truncate(self.wave_cap(i));
+        }
         let count = players.len();
         if i.is_multiple_of(2) && count > 0 && self.waves.units.len() < 256 {
             let unit = self.waves.new_unit(&mut crate::unity_random::stream());
@@ -481,6 +522,9 @@ impl World {
         w.spawned += 1;
         self.wave_update(srv, i, TOKENS);
         self.waves.queue = Queue::Idle;
+        if respawns {
+            tell!(self, srv, WaveRespawned { wave, players: players.into_iter().map(Player).collect() });
+        }
     }
 
     pub(crate) fn wave_detonated(&mut self, srv: &mut Server) {
@@ -542,8 +586,11 @@ impl World {
     }
 
     /// FactionInfluenceManager.Add.
-    fn wave_influence_add(&mut self, srv: &mut Server, faction: Faction, points: f32) {
+    pub(crate) fn wave_influence_add(&mut self, srv: &mut Server, faction: Faction, points: f32) {
         let Some(side) = side_of(faction) else { return };
+        let Some(points) = ask!(self, srv, InfluenceChanging { faction, amount: points }).map(|e| e.amount) else {
+            return;
+        };
         let value = self.waves.influence[side + 1] + points;
         self.waves.influence[side + 1] = value;
         if self.waves.available > 0 {
@@ -568,6 +615,7 @@ impl World {
             self.unlock_mini(srv, side);
         }
         self.send_to_ready(srv, influence_message(side + 1, value).as_slice());
+        tell!(self, srv, InfluenceChanged { faction, influence: value });
     }
 }
 

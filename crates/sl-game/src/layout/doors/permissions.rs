@@ -177,6 +177,15 @@ impl World {
                 .map_or(0, |(perms, ..)| perms)
     }
 
+    /// What a keycard opens.
+    pub(crate) fn card_permissions(&self, serial: u16, kind: ItemType) -> u16 {
+        match items().get(&(kind as i32)).and_then(|i| i.keycard) {
+            Some([c, a, admin]) => keycard_levels(c, a, admin),
+            None if crate::inventory::is_keycard(kind) => self.custom_permissions(serial),
+            None => 0,
+        }
+    }
+
     /// IDoorPermissionRequester outside a DoorVariant (panel, locker, generator).
     /// A single-use gate pass only supplies permissions to an actual door.
     pub(crate) fn facility_permissions(&self, player: u32) -> (u16, Callback) {

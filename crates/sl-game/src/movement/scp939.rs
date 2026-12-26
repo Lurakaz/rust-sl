@@ -15,6 +15,10 @@ use crate::{
 use rapier3d::prelude::Vector;
 use sl_core::{Identity, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, sync, NetworkReader, NetworkWriter, Result};
+use sl_plugin::{
+    api::{Hazard, Player},
+    types::LungeState,
+};
 
 // Scp939FocusAbility.
 const FOCUS_TRANSITION: f32 = 0.5;
@@ -197,6 +201,12 @@ pub(crate) struct Cloud {
     individual: Vec<(u32, AbilityCooldown)>,
 }
 
+impl Cloud {
+    pub(crate) fn place(&self) -> ([f32; 3], u32) {
+        (self.source, self.owner)
+    }
+}
+
 /// The four Scp939AmnesticCloudInstance SyncVars.
 struct CloudSync {
     hold: u8,
@@ -317,10 +327,14 @@ impl World {
             self.pause_clouds(id);
         }
         self.sync_939(srv, id, LUNGE, Recipients::Ready);
+        if state != LUNGE_NONE {
+            let state = LungeState::from_index(state.into()).unwrap_or_default();
+            tell!(self, srv, Scp939Lunged { player: Player(id), state });
+        }
     }
 
     /// Scp939FocusAbility.TargetState setter.
-    fn set_focus_target(&mut self, srv: &Server, id: u32, value: bool) {
+    fn set_focus_target(&mut self, srv: &mut Server, id: u32, value: bool) {
         let Some(position) = srv.identity(id).map(|i| i.position) else {
             return;
         };
@@ -340,6 +354,7 @@ impl World {
         d.target = value;
         d.send.clear();
         d.send.next_use = 0.;
+        tell!(self, srv, Scp939Focused { player: Player(id), focused: value });
     }
 
     /// Scp939Model.LateUpdate: the model keeps the frozen rotation in focus.
@@ -431,7 +446,7 @@ impl World {
         let jump = self.movement.motors.get(&id).is_some_and(|m| m.jump);
         let d = &self.movement.dogs[&id];
         let ready = d.state == 1. && d.lunge == LUNGE_NONE && deviation.abs() < LUNGE_ANGLE;
-        if grounded && jump && ready {
+        if grounded && jump && ready && allowed!(self, srv, Scp939Lunging { player: Player(id) }) {
             self.movement.dogs.get_mut(&id).unwrap().trigger_y = y;
             self.set_lunge(srv, id, LUNGE_TRIGGERED);
             self.movement.dogs.get_mut(&id).unwrap().airborne = false;
@@ -468,6 +483,15 @@ impl World {
             };
             m.effects.focus = state;
         }
+    }
+
+    /// The damage plugins let SCP-939 do.
+    fn dog_attack(&mut self, srv: &mut Server, id: u32, target: u32, amount: f32) -> Option<f32> {
+        ask!(self, srv, Scp939Attacking { player: Player(id), target: Player(target), amount })
+            .map(|asked| crate::plugins::finite(asked.amount))
+    }
+    fn dog_attacked(&mut self, srv: &mut Server, id: u32, target: u32, amount: f32) {
+        tell!(self, srv, Scp939Attacked { player: Player(id), target: Player(target), amount });
     }
 
     /// Scp939ClawAbility.ServerProcessCmd (ScpAttackAbilityBase).
@@ -510,12 +534,15 @@ impl World {
             .reduce(|best, x| if x.0 >= best.0 { x } else { best })
             .map(|(_, id)| id);
         let others = detected.len().saturating_sub(1) as f32;
-        let mut result = attack.strike_windows(self, id, CLAW_OFFSET, CLAW_RADIUS, CLAW_DAMAGE);
+        let mut result = attack.strike_windows(self, srv, id, CLAW_OFFSET, CLAW_RADIUS, CLAW_DAMAGE);
         for (_, target) in detected {
             let damage = if Some(target) == primary {
                 CLAW_DAMAGE
             } else {
                 CLAW_DAMAGE / others
+            };
+            let Some(damage) = self.dog_attack(srv, id, target, damage) else {
+                continue;
             };
             result |= 8;
             let kind = Kind::Scp939 {
@@ -529,6 +556,7 @@ impl World {
                 if self.is_dead(target) {
                     result |= 4;
                 }
+                self.dog_attacked(srv, id, target, damage);
             }
         }
         let d = self.movement.dogs.get_mut(&id).unwrap();
@@ -608,7 +636,12 @@ impl World {
                 rotation,
                 hit: SpawnPoint::default(),
             };
-            hit = self.deal_damage(srv, target, DamageHandler::new(kind, LUNGE_DAMAGE, self.footprint(id)));
+            if let Some(damage) = self.dog_attack(srv, id, target, LUNGE_DAMAGE) {
+                hit = self.deal_damage(srv, target, DamageHandler::new(kind, damage, self.footprint(id)));
+                if hit {
+                    self.dog_attacked(srv, id, target, damage);
+                }
+            }
         }
         let center = Vector::new(position.x, target_pos.y, position.z);
         let own_point = self
@@ -640,9 +673,13 @@ impl World {
                 rotation: 0,
                 hit: own_point,
             };
-            if self.deal_damage(srv, other, DamageHandler::new(kind, SECONDARY_DAMAGE, self.footprint(id))) {
+            let Some(damage) = self.dog_attack(srv, id, other, SECONDARY_DAMAGE) else {
+                continue;
+            };
+            if self.deal_damage(srv, other, DamageHandler::new(kind, damage, self.footprint(id))) {
                 hit = true;
                 size = f32::max(size, 0.6);
+                self.dog_attacked(srv, id, other, damage);
             }
         }
         if hit {
@@ -660,8 +697,10 @@ impl World {
         let d = self.movement.dogs.get_mut(&id).unwrap();
         let changed = flag != d.cloud_target;
         if flag {
-            if d.cloud_cd.is_ready(now) {
-                if !d.cloud_target {
+            let (ready, started) = (d.cloud_cd.is_ready(now), d.cloud_target);
+            if ready && (started || allowed!(self, srv, Scp939PlacingCloud { player: Player(id) })) {
+                let d = self.movement.dogs.get_mut(&id).unwrap();
+                if !started {
                     d.cloud_target = true;
                     d.cloud_since = now;
                     self.spawn_cloud(srv, id);
@@ -717,9 +756,10 @@ impl World {
     }
 
     /// Scp939AmnesticCloudInstance.ServerDestroy.
-    fn destroy_cloud(&mut self, net: u32) {
-        if let Some(c) = self.hazards.clouds.get_mut(&net) {
-            c.affected.clear();
+    pub(crate) fn destroy_cloud(&mut self, net: u32) {
+        let left = self.hazards.clouds.get_mut(&net).map(|c| std::mem::take(&mut c.affected));
+        for id in left.unwrap_or_default() {
+            self.tell_left_hazard(net, id);
         }
         if self.cloud_state(net) != DESTROYED {
             self.edit::<CloudSync>(net, 0, 2).state = DESTROYED;
@@ -783,8 +823,15 @@ impl World {
     }
 
     pub(crate) fn clouds_role_changed(&mut self, id: u32) {
-        for c in self.hazards.clouds.values_mut() {
-            c.affected.retain(|&v| v != id);
+        let mut left = Vec::new();
+        for (&net, c) in &mut self.hazards.clouds {
+            if c.affected.contains(&id) {
+                c.affected.retain(|&v| v != id);
+                left.push(net);
+            }
+        }
+        for net in left {
+            self.tell_left_hazard(net, id);
         }
     }
 
@@ -816,13 +863,19 @@ impl World {
                     let eligible = role.is_some_and(|r| {
                         is_enemy(Team::Scps, r.team()) && !super::visibility::flamingo(r)
                     });
-                    if eligible && self.cloud_state(net) != DESTROYED {
+                    let (player, hazard) = (Player(hub), Hazard(net));
+                    if eligible
+                        && self.cloud_state(net) != DESTROYED
+                        && allowed!(self, srv, PlayerEnteringHazard { player, hazard })
+                    {
                         self.hazards.clouds.get_mut(&net).unwrap().affected.push(hub);
+                        tell!(self, srv, PlayerEnteredHazard { player, hazard });
                     }
                 } else if inside {
                     self.cloud_stay(srv, net, hub, now);
                 } else if known {
                     self.hazards.clouds.get_mut(&net).unwrap().affected.retain(|&v| v != hub);
+                    self.tell_left_hazard(net, hub);
                 }
             }
             match self.cloud_state(net) {
@@ -915,6 +968,7 @@ impl World {
         c.max_distance = range_over_hold(last);
         self.edit::<CloudSync>(net, 0, 2).state = CREATED;
         srv.send_rpc(net, 0, function_hash(CREATE_SOUND), &[], RELIABLE, true);
+        tell!(self, srv, Scp939PlacedCloud { player: Player(owner), hazard: Hazard(net) });
     }
 
     /// MimicPointController per-frame distance check.

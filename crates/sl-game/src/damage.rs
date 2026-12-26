@@ -10,6 +10,7 @@ use crate::{
 };
 use sl_core::Server;
 use sl_mirror::{NetworkWriter, WireWrite};
+use sl_plugin::{api::Player, events::{Damage, PlayerHurting}, types::DamageKind};
 
 /// DeathTranslations: id and LogLabel. The client localizes the rest by id.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,14 +105,7 @@ impl Footprint {
 }
 
 /// HitboxType.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Hitbox {
-    #[default]
-    Body,
-    Limb,
-    Headshot,
-}
+pub use sl_plugin::types::Hitbox;
 
 /// FirearmDamageHandler fields after the attacker.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -650,6 +644,22 @@ fn add(a: [f32; 3], b: [f32; 3], scale: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + b[i] * scale)
 }
 
+/// What plugins get to see of a handler.
+impl DamageHandler {
+    pub(crate) fn source(&self) -> Option<Player> {
+        self.attacker.hub.filter(|_| self.kind.has_attacker()).map(Player)
+    }
+    pub(crate) fn describe(&self) -> Damage {
+        Damage {
+            kind: DamageKind::from_index(self.kind.id().into()).unwrap_or_default(),
+            amount: self.damage,
+            hitbox: self.hitbox,
+            weapon: crate::achievements::weapon(self),
+            reason: self.logs_text(),
+        }
+    }
+}
+
 impl World {
     /// `new Footprint(hub)`.
     pub(crate) fn footprint(&self, id: u32) -> Footprint {
@@ -1079,6 +1089,12 @@ impl World {
             return false;
         }
         let mut handler = self.role_process_handler(id, handler);
+        let (player, attacker) = (Player(id), handler.source());
+        if self.wants::<PlayerHurting>() {
+            let damage = handler.describe();
+            let Some(asked) = ask!(self, srv, PlayerHurting { player, attacker, damage }) else { return false };
+            handler.damage = crate::plugins::finite(asked.damage.amount);
+        }
         let output = self.apply_damage(srv, id, &mut handler);
         if output == Output::Nothing {
             return false;
@@ -1114,6 +1130,7 @@ impl World {
                 self.target_attacker(srv, id, attacker);
             }
         }
+        tell!(self, srv, PlayerHurt { player, attacker, damage: handler.describe() });
         if output == Output::Death {
             return self.kill_player(srv, id, handler);
         }

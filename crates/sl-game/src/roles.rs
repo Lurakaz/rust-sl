@@ -4,133 +4,14 @@ use crate::unity_random::UnityRandom;
 use crate::{world::Behaviour, World};
 use rand::seq::SliceRandom;
 use sl_core::Server;
+use sl_plugin::{api::Player, types::SpawnFlags};
 use sl_mirror::{message_id, NetworkWriter};
 use std::time::Instant;
 
-#[repr(i8)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RoleTypeId {
-    #[default]
-    None = -1,
-    Scp173,
-    ClassD,
-    Spectator,
-    Scp106,
-    NtfSpecialist,
-    Scp049,
-    Scientist,
-    Scp079,
-    ChaosConscript,
-    Scp096,
-    Scp0492,
-    NtfSergeant,
-    NtfCaptain,
-    NtfPrivate,
-    Tutorial,
-    FacilityGuard,
-    Scp939,
-    CustomRole,
-    ChaosRifleman,
-    ChaosMarauder,
-    ChaosRepressor,
-    Overwatch,
-    Filmmaker,
-    Scp3114,
-    Destroyed,
-    Flamingo,
-    AlphaFlamingo,
-    ZombieFlamingo,
-    NtfFlamingo,
-    ChaosFlamingo,
-    Scp953,
-    DrivableChaosCar,
-}
+// Plugins use the same types.
+pub use sl_plugin::types::{Faction, RoleChangeReason, RoleTypeId, Team};
 use RoleTypeId as Role;
 
-/// PlayerRoles.Team, resolved from each role template's `Team` property.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Team {
-    Scps,
-    FoundationForces,
-    ChaosInsurgency,
-    Scientists,
-    ClassD,
-    Dead,
-    OtherAlive,
-    Flamingos,
-}
-/// PlayerRolesUtils.GetFaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Faction {
-    Unclassified,
-    FoundationStaff,
-    FoundationEnemy,
-    Scp,
-    Flamingos,
-}
-impl Team {
-    pub fn faction(self) -> Faction {
-        match self {
-            Team::Scps => Faction::Scp,
-            Team::Flamingos => Faction::Flamingos,
-            Team::FoundationForces | Team::Scientists => Faction::FoundationStaff,
-            Team::ChaosInsurgency | Team::ClassD => Faction::FoundationEnemy,
-            _ => Faction::Unclassified,
-        }
-    }
-}
-impl RoleTypeId {
-    pub fn from_i8(value: i8) -> Option<Self> {
-        (-1..=31).contains(&value).then(|| {
-            ALL_ROLES[(value + 1) as usize]
-        })
-    }
-    /// The template Team. Scp1507Role and HumanRole serialize `_team`.
-    pub fn team(self) -> Team {
-        use RoleTypeId::*;
-        match self {
-            Scp173 | Scp106 | Scp049 | Scp079 | Scp096 | Scp0492 | Scp939 | Scp3114 | Scp953
-            | ZombieFlamingo => Team::Scps,
-            ClassD => Team::ClassD,
-            Scientist => Team::Scientists,
-            NtfSpecialist | NtfSergeant | NtfCaptain | NtfPrivate | FacilityGuard | NtfFlamingo => {
-                Team::FoundationForces
-            }
-            ChaosConscript | ChaosRifleman | ChaosMarauder | ChaosRepressor | ChaosFlamingo => {
-                Team::ChaosInsurgency
-            }
-            Tutorial | DrivableChaosCar => Team::OtherAlive,
-            Flamingo | AlphaFlamingo => Team::Flamingos,
-            None | Spectator | Overwatch | Filmmaker | Destroyed | CustomRole => Team::Dead,
-        }
-    }
-    pub fn is_alive(self) -> bool {
-        self.team() != Team::Dead
-    }
-    /// PlayerRolesUtils.IsHuman.
-    pub fn is_human(self) -> bool {
-        !matches!(self.team(), Team::Dead | Team::Scps)
-            && !matches!(
-                self,
-                Role::Flamingo
-                    | Role::AlphaFlamingo
-                    | Role::ZombieFlamingo
-                    | Role::NtfFlamingo
-                    | Role::ChaosFlamingo
-            )
-    }
-}
-const ALL_ROLES: [Role; 33] = {
-    use RoleTypeId::*;
-    [
-        None, Scp173, ClassD, Spectator, Scp106, NtfSpecialist, Scp049, Scientist, Scp079,
-        ChaosConscript, Scp096, Scp0492, NtfSergeant, NtfCaptain, NtfPrivate, Tutorial,
-        FacilityGuard, Scp939, CustomRole, ChaosRifleman, ChaosMarauder, ChaosRepressor,
-        Overwatch, Filmmaker, Scp3114, Destroyed, Flamingo, AlphaFlamingo, ZombieFlamingo,
-        NtfFlamingo, ChaosFlamingo, Scp953, DrivableChaosCar,
-    ]
-};
 /// HitboxIdentity.IsEnemy(Team, Team).
 pub fn is_enemy(attacker: Team, victim: Team) -> bool {
     if attacker == Team::Dead || victim == Team::Dead {
@@ -140,24 +21,6 @@ pub fn is_enemy(attacker: Team, victim: Team) -> bool {
         return false;
     }
     attacker.faction() != victim.faction()
-}
-
-#[repr(u8)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum RoleChangeReason {
-    #[default]
-    None,
-    RoundStart,
-    LateJoin,
-    Respawn,
-    Died,
-    Escaped,
-    Revived,
-    RemoteAdmin,
-    Destroyed,
-    RespawnMiniwave,
-    ItemUsage,
-    Resurrected,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -279,8 +142,16 @@ impl World {
         self.get(id, MANAGER)
     }
     pub fn server_set_role(&mut self, srv: &mut Server, id: u32, mut role: PlayerRoleManager) {
-        if self.current_role(id).is_none() {
+        let Some(old) = self.current_role(id).map(|r| r.role) else {
             return;
+        };
+        let player = Player(id);
+        if self.sessions.contains_key(&id) {
+            let flags = SpawnFlags(role.flags & SpawnFlags::ALL.0);
+            let event = ask!(self, srv, PlayerChangingRole { player, old, role: role.role, reason: role.reason, flags });
+            let Some(asked) = event else { return };
+            (role.role, role.reason) = (asked.role, asked.reason);
+            role.flags = role.flags & !SpawnFlags::ALL.0 | asked.flags.0;
         }
         if role.role == Role::CustomRole {
             role.role = Role::None;
@@ -318,13 +189,22 @@ impl World {
         if role.role == Role::Scp953 {
             role.disguise = Some(default_disguise(&mut crate::unity_random::stream()));
         }
-        if let Some((position, point)) = self
+        let spawn = self
             .conditional_spawn(srv, id, role.role, role.reason)
             .or_else(|| self.layout.spawn(role.disguise.unwrap_or(role.role)))
             .filter(|_| role.flags & 2 != 0 && role.point.waypoint == 0)
             // Scp1507Role.SpawnpointHandler is null after a revival.
-            .filter(|_| !(role.reason == RoleChangeReason::Revived && crate::movement::visibility::flamingo(role.role)))
-        {
+            .filter(|_| !(role.reason == RoleChangeReason::Revived && crate::movement::visibility::flamingo(role.role)));
+        let spawn = spawn.and_then(|(position, point)| {
+            let yaw = self.layout.world_yaw(point.waypoint, point.yaw);
+            let asked = ask!(self, srv, PlayerSpawning { player, role: role.role, position: position.into(), yaw })?;
+            if asked.position == position.into() && asked.yaw == yaw {
+                return Some((position, point));
+            }
+            let position = crate::plugins::point(asked.position);
+            Some((position, self.layout.relative(position, crate::plugins::finite(asked.yaw))?))
+        });
+        if let Some((position, point)) = spawn {
             if let Some(identity) = srv.identity_mut(id) {
                 identity.position = position;
             }
@@ -373,6 +253,13 @@ impl World {
         self.take_death_screen(id);
         self.outline_role_changed(srv, id);
         self.warhead_role_changed(srv, id);
+        if let Some((position, _)) = spawn {
+            tell!(self, srv, PlayerSpawned { player, role: role.role, position: position.into(), yaw: role.point.yaw });
+        }
+        if self.sessions.contains_key(&id) {
+            let flags = SpawnFlags(role.flags & SpawnFlags::ALL.0);
+            tell!(self, srv, PlayerChangedRole { player, old, role: role.role, reason: role.reason, flags });
+        }
     }
     pub(crate) fn role_pack(&mut self, srv: &Server, receiver: u32) -> NetworkWriter {
         let ids = self.hub_ids();

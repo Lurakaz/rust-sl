@@ -8,6 +8,7 @@ use crate::{
 };
 use sl_core::{ConnId, Server, RELIABLE};
 use sl_mirror::{message_id, NetworkWriter};
+use sl_plugin::api::Player;
 
 const LIST: &str = "InventorySystem.Disarming.DisarmedPlayersListMessage";
 /// ServerDisarmingDistanceSqrt and AutoDisarmDistanceSquared.
@@ -30,6 +31,10 @@ impl World {
     /// DisarmedPlayers.IsDisarmed.
     pub(crate) fn is_disarmed(&self, id: u32) -> bool {
         self.disarmed.entries.iter().any(|e| e.0 == id)
+    }
+    /// Who tied a player's hands, 0 for an admin.
+    pub(crate) fn disarmed_by(&self, id: u32) -> Option<u32> {
+        self.disarmed.entries.iter().find(|e| e.0 == id).map(|e| e.1)
     }
     /// The IsDisarmed check of StandardDistanceVerification.
     pub(crate) fn cuffs_block_interaction(&self, id: u32) -> bool {
@@ -123,11 +128,18 @@ impl World {
         {
             return;
         }
+        let (by, prisoner) = (Player(id), Player(target));
         if disarm && self.can_start_disarming(id, target) {
-            self.set_disarmed(srv, target, Some(id));
-            self.achievements_disarmed(srv, id, target);
-        } else if !disarm && self.can_undisarm(id, target) {
+            if allowed!(self, srv, PlayerCuffing { player: by, target: prisoner }) {
+                self.set_disarmed(srv, target, Some(id));
+                self.achievements_disarmed(srv, id, target);
+                tell!(self, srv, PlayerCuffed { player: by, target: prisoner });
+            }
+        } else if !disarm && self.can_undisarm(id, target)
+            && allowed!(self, srv, PlayerUncuffing { player: Some(by), target: prisoner })
+        {
             self.set_disarmed(srv, target, None);
+            tell!(self, srv, PlayerUncuffed { player: Some(by), target: prisoner });
         }
     }
 
@@ -146,9 +158,10 @@ impl World {
             let near = Self::distance_squared(srv, by, target).is_some_and(|d| d <= RELEASE_RANGE);
             if armed && near && self.validate_disarmament(by, target) {
                 self.server_drop_everything(srv, target);
-            } else {
+            } else if allowed!(self, srv, PlayerUncuffing { player: None, target: Player(target) }) {
                 self.disarmed.entries.remove(i);
                 self.sync_disarmed(srv);
+                tell!(self, srv, PlayerUncuffed { player: None, target: Player(target) });
                 break;
             }
         }
@@ -158,6 +171,7 @@ impl World {
     pub(crate) fn disarmed_role_changed(&mut self, srv: &mut Server, id: u32, prev: Role) {
         if (prev.is_human() || matches!(prev, Role::Scp3114 | Role::Scp953)) && self.is_disarmed(id) {
             self.set_disarmed(srv, id, None);
+            tell!(self, srv, PlayerUncuffed { player: None, target: Player(id) });
         }
     }
 

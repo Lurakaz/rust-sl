@@ -1,7 +1,6 @@
 //! Commands registered only by GameConsoleCommandHandler, and the drawable lines.
 use super::{
     commands::{require, Reply},
-    shared::help,
     *,
 };
 use crate::{inventory::effects::index::POCKET_CORRODING, round::RoundEvent};
@@ -54,7 +53,7 @@ impl World {
         Some(match command {
             "idle" => require(bits, &[CONSOLE]).and_then(|_| self.idle_command(args)),
             "itemlist" => {
-                let items = crate::inventory::ItemType::all().filter(|t| t.available(self.holiday)).map(|t| format!("ITEM#{:03} : {t:?}\n", t as i32));
+                let items = crate::inventory::ItemType::all().filter(|&t| crate::inventory::available(t, self.holiday)).map(|t| format!("ITEM#{:03} : {t:?}\n", t as i32));
                 Ok(format!("<size=25>Item List:</size>\n{}", items.collect::<String>()))
             }
             "rolelist" => {
@@ -74,7 +73,7 @@ impl World {
                 .and_then(|id| self.player_id(id))
                 .map(|id| format!("Your Player ID on the current server: {id}"))
                 .ok_or_else(|| "You must join a server to execute this command.".into()),
-            "help" => help(args, &permissions::handlers().console),
+            "help" => self.help_command(args, &permissions::handlers().console, false),
             "line" => self.line_command(srv, n, args),
             // SrvCfgCommand of the console types ".srvcfg" on a client.
             "srvcfg" => return self.shared_command(srv, n, command, args, false),

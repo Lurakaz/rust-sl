@@ -16,6 +16,8 @@ pub(crate) fn clamp(value: f32, min: f32, max: f32) -> f32 {
 }
 type HashSet<K> = std::collections::HashSet<K, rustc_hash::FxBuildHasher>;
 
+#[macro_use]
+mod plugins;
 mod achievements;
 mod afk;
 mod audio_log;

@@ -562,11 +562,11 @@ impl World {
         }
     }
     /// FpcMouseLook.CurrentVertical and CurrentHorizontal.
-    fn dummy_angles(&self, id: u32) -> Option<(f32, f32)> {
+    pub(crate) fn dummy_angles(&self, id: u32) -> Option<(f32, f32)> {
         let m = self.movement.motors.get(&id)?;
         Some((f32::from(m.look[1]) / 65535. * 176. - 88., m.yaw(&self.layout)))
     }
-    fn set_dummy_look(&mut self, id: u32, vertical: f32, yaw: f32) {
+    pub(crate) fn set_dummy_look(&mut self, id: u32, vertical: f32, yaw: f32) {
         let Some(m) = self.movement.motors.get_mut(&id) else {
             return;
         };

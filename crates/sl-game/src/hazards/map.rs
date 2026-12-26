@@ -5,6 +5,7 @@ use crate::{
     damage::DamageHandler, layout::geometry::Pose, movement::MovementEffect, roles::Team, state::Alarm, World,
 };
 use sl_core::{Identity, Server};
+use sl_plugin::api::{Hazard, Player};
 use std::collections::BTreeMap;
 
 /// AlarmTriggerBase.MaxTriggerMeters.
@@ -34,6 +35,17 @@ struct Sinkhole {
 pub(crate) struct MapHazards {
     alarms: Vec<Siren>,
     sinkholes: BTreeMap<u32, Sinkhole>,
+}
+impl MapHazards {
+    pub(super) fn sinkhole(&self, net: u32) -> Option<[f32; 3]> {
+        self.sinkholes.get(&net).map(|s| s.source)
+    }
+    pub(super) fn sinkhole_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.sinkholes.keys().copied()
+    }
+    pub(super) fn forget_sinkhole(&mut self, net: u32) {
+        self.sinkholes.remove(&net);
+    }
 }
 
 impl World {
@@ -104,18 +116,21 @@ impl World {
 
     /// EnvironmentalHazard.OnRoleChanged.
     pub(super) fn sinkholes_role_changed(&mut self, id: u32) {
-        let mut inside = false;
-        for hole in self.hazards.map.sinkholes.values_mut() {
-            inside |= hole.affected.contains(&id);
-            hole.affected.retain(|&v| v != id);
+        let mut left = Vec::new();
+        for (&net, hole) in &mut self.hazards.map.sinkholes {
+            if hole.affected.contains(&id) {
+                hole.affected.retain(|&v| v != id);
+                left.push(net);
+            }
         }
-        if inside {
+        for net in left {
             self.set_sinking(id);
+            self.tell_left_hazard(net, id);
         }
     }
 
     /// EnvironmentalHazard.UpdateTargets of the sinkholes.
-    pub(super) fn update_map_hazards(&mut self, srv: &Server, ids: &[u32], dt: f32) {
+    pub(super) fn update_map_hazards(&mut self, srv: &mut Server, ids: &[u32], dt: f32) {
         self.update_alarms(dt);
         if self.hazards.map.sinkholes.is_empty() {
             return;
@@ -126,7 +141,8 @@ impl World {
             .filter_map(|&id| Some((id, srv.identity(id)?.position, self.hazard_ignores(id))))
             .collect();
         let mut sinking = Vec::new();
-        for hole in self.hazards.map.sinkholes.values_mut() {
+        let (mut entering, mut left) = (Vec::new(), Vec::new());
+        for (&net, hole) in &mut self.hazards.map.sinkholes {
             for &(id, at, ignored) in &players {
                 let affected = hole.affected.contains(&id);
                 if in_area(hole.source, at, MAX_DISTANCE, MAX_HEIGHT_DISTANCE) {
@@ -134,18 +150,34 @@ impl World {
                         continue;
                     }
                     if !affected {
-                        hole.affected.push(id);
+                        entering.push((net, id));
+                        continue;
                     }
                 } else if affected {
                     hole.affected.retain(|&v| v != id);
+                    left.push((net, id));
                 } else {
                     continue;
                 }
                 sinking.push(id);
             }
         }
+        for (net, id) in entering {
+            let (player, hazard) = (Player(id), Hazard(net));
+            if !allowed!(self, srv, PlayerEnteringHazard { player, hazard }) {
+                continue;
+            }
+            if let Some(hole) = self.hazards.map.sinkholes.get_mut(&net) {
+                hole.affected.push(id);
+                sinking.push(id);
+            }
+            tell!(self, srv, PlayerEnteredHazard { player, hazard });
+        }
         for id in sinking {
             self.set_sinking(id);
+        }
+        for (net, id) in left {
+            self.tell_left_hazard(net, id);
         }
     }
 }
@@ -172,15 +204,15 @@ mod tests {
         };
         let on = |w: &World| w.get::<Alarm>(net, component).unwrap().enabled;
         w.hazards_exploded(&mut l.server, [room[0], room[1], room[2] + 21.]);
-        w.update_map_hazards(&l.server, &[], 0.1);
+        w.update_map_hazards(&mut l.server, &[], 0.1);
         assert!(!on(w));
         // Every trigger adds its duration.
         for _ in 0..2 {
             w.hazards_exploded(&mut l.server, [room[0], room[1], room[2] + 19.]);
         }
-        w.update_map_hazards(&l.server, &[], 39.);
+        w.update_map_hazards(&mut l.server, &[], 39.);
         assert!(on(w));
-        w.update_map_hazards(&l.server, &[], 1.1);
+        w.update_map_hazards(&mut l.server, &[], 1.1);
         assert!(!on(w));
 
         l.set_role(b, Role::ClassD);
@@ -189,7 +221,7 @@ mod tests {
             l.set_role(a, role);
             let h = DamageHandler::new(Kind::Firearm(Default::default()), 1., l.world.footprint(a));
             l.world.alarm_player_died(&l.server, b, &h);
-            l.world.update_map_hazards(&l.server, &[], 0.1);
+            l.world.update_map_hazards(&mut l.server, &[], 0.1);
             assert_eq!(on(&l.world), expected);
         }
     }
@@ -209,7 +241,7 @@ mod tests {
         for id in [a, b] {
             l.server.identity_mut(id).unwrap().position = points[0].0;
         }
-        l.world.update_map_hazards(&l.server, &[a, b], 0.1);
+        l.world.update_map_hazards(&mut l.server, &[a, b], 0.1);
         let sinking = |l: &Lobby, id| {
             l.world.get::<PlayerEffectsController>(id, 2).unwrap().values[MovementEffect::Sinkhole as usize]
         };

@@ -4,6 +4,7 @@ use crate::HashMap;
 use super::{pickups::Info, template, ItemType, World};
 use crate::layout::{scenarios, ItemSpawnpoint, LocalPose};
 use sl_core::Server;
+use sl_plugin::api::Pickup;
 
 /// A pickup created by ServerCreatePickup and registered to a door.
 pub(crate) struct Unspawned {
@@ -153,6 +154,10 @@ impl World {
         door: Option<&str>,
         blacklist: Option<&[i32]>,
     ) {
+        let Some(asked) = ask!(self, srv, ItemSpawning { kind, position: position.into() }) else {
+            return;
+        };
+        let kind = asked.kind;
         let Some(t) = template(kind) else {
             return;
         };
@@ -184,7 +189,9 @@ impl World {
         }
         let info = Info { kind: pending.kind, serial, weight: t.weight, flags: 0 };
         // Nothing reads InitiallySpawnedItems.
-        self.spawn_pickup(srv, info, pending.position, pending.rotation, |_| {});
+        if let Some(net) = self.spawn_pickup(srv, info, pending.position, pending.rotation, |_| {}) {
+            tell!(self, srv, ItemSpawned { pickup: Pickup(net), kind: pending.kind });
+        }
     }
 
     /// SpawnablesDistributorBase.SpawnForDoor for the doors opened or destroyed

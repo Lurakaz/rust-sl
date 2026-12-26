@@ -137,6 +137,13 @@ impl World {
         lights.min_by(|a, b| distance(a.1).total_cmp(&distance(b.1))).map(|(i, _)| i)
     }
 
+    pub(crate) fn light_count(&self) -> usize {
+        self.layout.lights.len()
+    }
+    pub(crate) fn light_color(&self, i: usize) -> [f32; 4] {
+        let l = &self.layout.lights[i];
+        self.get::<RoomLight>(l.net, l.component).map_or([0.; 4], |l| l.color)
+    }
     /// RoomLightController.OverrideColor.
     pub(crate) fn set_light_color(&mut self, i: usize, color: [f32; 4]) {
         let l = &self.layout.lights[i];

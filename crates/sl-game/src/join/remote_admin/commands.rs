@@ -7,6 +7,7 @@ use crate::{
     round::CommandSender,
     state::Text,
 };
+use sl_plugin::{api::Player, events::{PlayerChangingGroup, PlayerChangingNickname}};
 
 pub(super) type Reply = Result<String, String>;
 
@@ -484,7 +485,7 @@ impl World {
                     } else {
                         writeln!(text, "Reset {old}'s display name.").unwrap();
                     }
-                    self.edit::<NicknameSync>(id, 3, 16).display = Text(value.clone());
+                    self.change_display_name(srv, id, value.clone());
                 }
                 return Ok(text.trim().into());
             }
@@ -587,24 +588,7 @@ impl World {
                 }
                 "mute" | "unmute" | "imute" | "iunmute" => {
                     let intercom = command.starts_with('i');
-                    let mute = !command.contains("unmute");
-                    let s = self.sessions.get_mut(&id).unwrap();
-                    if let (Some(store), Some(user)) = (&self.auth.moderation, &s.user) {
-                        store
-                            .set_muted(user, intercom, mute)
-                            .map_err(|e| e.to_string())?;
-                    }
-                    let flag = if intercom { 2 } else { 1 };
-                    if mute {
-                        s.mutes.0 |= flag
-                    } else {
-                        s.mutes.0 &= !flag
-                    }
-                    srv.send_bytes(
-                        s.conn,
-                        crate::wire::mute_message(s.mutes.0).as_slice(),
-                        sl_core::RELIABLE,
-                    );
+                    self.set_mute(srv, id, intercom, !command.contains("unmute"), true)?;
                 }
                 _ => unreachable!(),
             }
@@ -637,7 +621,7 @@ impl World {
             for &kind in &items {
                 if !add {
                     // RemoveItem indexes AvailableItems directly.
-                    if !kind.available(self.holiday) {
+                    if !crate::inventory::available(kind, self.holiday) {
                         failures += 1;
                         error = format!("The given key '{kind:?}' was not present in the dictionary.");
                         break;
@@ -686,8 +670,7 @@ impl World {
                 writeln!(error,"Empty encryption key of player {}. Make sure to use online mode or ask that player to use RA password before changing the role.",self.ra_nick(id).name()).unwrap();
                 continue;
             }
-            self.sessions.get_mut(&id).unwrap().group_override = Some(group.into());
-            self.refresh_local(srv, id, false);
+            self.change_group(srv, id, group);
             if group == "-1" {
                 self.game_console(
                     srv,
@@ -703,6 +686,65 @@ impl World {
             ));
         }
         Ok(affected(targets.len()))
+    }
+
+    /// Gives a player a group of the Remote Admin config, or none ("-1").
+    pub(crate) fn change_group(&mut self, srv: &mut Server, id: u32, group: &str) {
+        let (player, group) = (Player(id), Some(group.to_owned()).filter(|g| g != "-1"));
+        let Some(PlayerChangingGroup { group, .. }) = ask!(self, srv, PlayerChangingGroup { player, group }) else {
+            return;
+        };
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        session.group_override = Some(group.clone().unwrap_or_else(|| "-1".into()));
+        self.refresh_local(srv, id, false);
+        tell!(self, srv, PlayerChangedGroup { player, group });
+    }
+    /// VoiceChatMutes.IssueLocalMute and RevokeLocalMute.
+    pub(crate) fn set_mute(
+        &mut self,
+        srv: &mut Server,
+        id: u32,
+        intercom: bool,
+        muted: bool,
+        lasting: bool,
+    ) -> Result<(), String> {
+        let player = Player(id);
+        let allowed = if muted {
+            allowed!(self, srv, PlayerMuting { player, intercom })
+        } else {
+            allowed!(self, srv, PlayerUnmuting { player, intercom })
+        };
+        let Some(s) = self.sessions.get_mut(&id).filter(|_| allowed) else { return Ok(()) };
+        if let (true, Some(store), Some(user)) = (lasting, &self.auth.moderation, &s.user) {
+            store.set_muted(user, intercom, muted).map_err(|e| e.to_string())?;
+        }
+        let flag = if intercom { 2 } else { 1 };
+        s.mutes.0 = if muted { s.mutes.0 | flag } else { s.mutes.0 & !flag };
+        srv.send_bytes(s.conn, crate::wire::mute_message(s.mutes.0).as_slice(), sl_core::RELIABLE);
+        if muted {
+            tell!(self, srv, PlayerMuted { player, intercom });
+        } else {
+            tell!(self, srv, PlayerUnmuted { player, intercom });
+        }
+        Ok(())
+    }
+    /// NicknameSync.DisplayName.
+    pub(crate) fn change_display_name(&mut self, srv: &mut Server, id: u32, name: Option<String>) {
+        let player = Player(id);
+        let old = self.get::<NicknameSync>(id, 3).and_then(|n| n.display.0.clone());
+        let asked = ask!(self, srv, PlayerChangingNickname { player, old: old.clone(), name });
+        let Some(PlayerChangingNickname { name, .. }) = asked else { return };
+        self.edit::<NicknameSync>(id, 3, 16).display = Text(name.clone());
+        tell!(self, srv, PlayerChangedNickname { player, old, name });
+    }
+    /// Whether spectators can watch a player.
+    pub(crate) fn hide_from_spectators(&mut self, srv: &mut Server, id: u32, hidden: bool) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        session.hidden_spectatable = hidden;
+        let packet = self.spectatable_packet(id, hidden);
+        for session in self.sessions.values().filter(|s| s.user.is_some()) {
+            srv.send_bytes(session.conn, packet.as_slice(), sl_core::RELIABLE);
+        }
     }
 
     fn spectatable_packet(&self, id: u32, hidden: bool) -> sl_mirror::NetworkWriter {
@@ -741,11 +783,7 @@ impl World {
             .map_err(|_| "Please provide visibility option as true/false")?;
         let (targets, _) = self.ra_targets(args);
         for id in &targets {
-            self.sessions.get_mut(id).unwrap().hidden_spectatable = hidden;
-            let packet = self.spectatable_packet(*id, hidden);
-            for session in self.sessions.values().filter(|s| s.user.is_some()) {
-                srv.send_bytes(session.conn, packet.as_slice(), sl_core::RELIABLE);
-            }
+            self.hide_from_spectators(srv, *id, hidden);
         }
         Ok(format!(
             "Set new hidden state of {} players to {}",
@@ -825,6 +863,12 @@ impl World {
         Ok(format!("{count} {kind} have been deleted."))
     }
 
+    pub(crate) fn clear_broadcasts(&self, srv: &mut Server) {
+        let hash = sl_mirror::rpc::function_hash("System.Void Broadcast::RpcClearElements()");
+        if let Some(host) = self.host {
+            srv.send_rpc(host, 10, hash, &[], sl_core::RELIABLE, true);
+        }
+    }
     fn ra_broadcast(
         &self,
         srv: &mut Server,
@@ -837,14 +881,7 @@ impl World {
         use sl_mirror::{rpc::function_hash, NetworkWriter};
         let host = self.host.ok_or("You are not connected to a server.")?;
         if command == "clearbroadcasts" {
-            srv.send_rpc(
-                host,
-                10,
-                function_hash("System.Void Broadcast::RpcClearElements()"),
-                &[],
-                RELIABLE,
-                true,
-            );
+            self.clear_broadcasts(srv);
             return Ok("All broadcasts cleared.".into());
         }
         if args.len() < 2 {

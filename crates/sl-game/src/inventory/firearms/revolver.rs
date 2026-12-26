@@ -87,6 +87,9 @@ impl Gun {
     }
     /// CylinderAmmoModule.ServerWriteChambers: four 2-bit states per byte,
     /// without the empty tail.
+    pub(super) fn send_cylinder(&self, world: &crate::World, srv: &mut sl_core::Server) {
+        self.send(world, srv, CYLINDER, &self.cylinder_bytes());
+    }
     pub(super) fn cylinder_bytes(&self) -> Vec<u8> {
         let used = self.chambers.iter().rposition(|&s| s != 0).map_or(1, |i| i + 1);
         let mut bytes: Vec<u8> =
@@ -204,18 +207,25 @@ impl Equipped {
         }
         if c.gun().chambers[0] != LIVE {
             // FireDry.
-            c.send(DOUBLE, &[4]);
-            c.play_dry();
+            if c.may_dry_fire() {
+                c.send(DOUBLE, &[4]);
+                c.play_dry();
+                c.tell_dry_fired();
+            }
             return true;
         }
         let Some(shot) = shot else {
             tracing::error!("NullReferenceException: Object reference not set to an instance of an object");
             return false;
         };
+        if !c.may_shoot() {
+            return true;
+        }
         if c.world.shot_valid(shot) {
             self.fire(c, shot, 1);
         }
         c.others(DOUBLE, &[3]);
+        c.tell_shot();
         let clips = &c.def.audio.as_ref().unwrap().shots[0].3;
         c.play_gunshot(clips[(c.param(15) as usize).min(clips.len() - 1)]);
         if c.consumes() {

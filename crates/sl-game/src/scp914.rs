@@ -13,6 +13,10 @@ use rapier3d::prelude::{Point, Vector};
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::rpc::function_hash;
+use sl_plugin::{
+    api::{Item, Pickup, Player},
+    types::KnobSetting,
+};
 use std::sync::OnceLock;
 
 const PLAY_SOUND: &str = "System.Void Scp914.Scp914Controller::RpcPlaySound(System.Byte)";
@@ -151,6 +155,32 @@ impl World {
         });
     }
 
+    pub(crate) fn set_knob(&mut self, srv: &mut Server, knob: KnobSetting) {
+        if let Some((net, component)) = self.scp914.as_ref().map(|c| (c.net, c.component)) {
+            self.edit::<crate::state::Scp914Controller>(net, component, 1).knob = knob as u8;
+            self.scp914_sound(srv, KNOB_CHANGE);
+        }
+    }
+    /// Scp914Controller.Upgrade.
+    pub(crate) fn activate_scp914(&mut self, srv: &mut Server, player: Option<u32>) {
+        let (player, knob) = (player.map(Player), self.knob());
+        let Some(asked) = ask!(self, srv, Scp914Activating { player, knob }) else { return };
+        if asked.knob != knob {
+            self.set_knob(srv, asked.knob);
+        }
+        let Some(c) = &mut self.scp914 else { return };
+        c.remaining = c.data.duration;
+        c.upgrading = true;
+        c.upgraded = false;
+        self.scp914_sound(srv, UPGRADING);
+        tell!(self, srv, Scp914Activated { player, knob: asked.knob });
+    }
+    pub(crate) fn scp914_running(&self) -> bool {
+        self.scp914.as_ref().is_some_and(|c| c.remaining > 0.)
+    }
+    pub(crate) fn knob(&self) -> KnobSetting {
+        KnobSetting::from_index(self.knob_setting().into()).unwrap_or_default()
+    }
     fn knob_setting(&self) -> u8 {
         self.scp914
             .as_ref()
@@ -183,19 +213,15 @@ impl World {
         match collider {
             CHANGE_MODE => {
                 c.remaining = c.data.cooldown;
-                let (net, component) = (c.net, c.component);
-                let knob = self.knob_setting();
-                self.edit::<crate::state::Scp914Controller>(net, component, 1).knob =
-                    if knob >= VERY_FINE { ROUGH } else { knob + 1 };
-                self.scp914_sound(srv, KNOB_CHANGE);
+                let (player, old) = (Player(player), self.knob());
+                let knob = KnobSetting::from_index(old as usize + 1).unwrap_or(KnobSetting::Rough);
+                let asked = ask!(self, srv, Scp914KnobChanging { player, old, knob });
+                if let Some(knob) = asked.map(|e| e.knob) {
+                    self.set_knob(srv, knob);
+                    tell!(self, srv, Scp914KnobChanged { player, old, knob });
+                }
             }
-            ACTIVATE => {
-                // Scp914Controller.Upgrade.
-                c.remaining = c.data.duration;
-                c.upgrading = true;
-                c.upgraded = false;
-                self.scp914_sound(srv, UPGRADING);
-            }
+            ACTIVATE => self.activate_scp914(srv, Some(player)),
             _ => {}
         }
         true
@@ -273,10 +299,31 @@ impl World {
                 && self.pickup(net).is_some_and(|p| p.info.flags & Info::LOCKED == 0)
             {
                 self.pickup_friendship(srv, net);
-                let results = self.upgrade_pickup(srv, net, setting);
-                self.scp914_created(srv, &results);
+                self.upgrade_loose_pickup(srv, net, setting);
             }
         }
+    }
+
+    fn upgrade_loose_pickup(&mut self, srv: &mut Server, net: u32, setting: u8) {
+        let Some(kind) = self.pickup(net).map(|p| p.info.kind) else { return };
+        let knob = KnobSetting::from_index(setting.into()).unwrap_or_default();
+        let at = self.inventory.pickups.bodies.get(&net).map_or(Vector::zeros(), |b| b.position);
+        let out: [f32; 3] = (at + self.scp914_offset()).into();
+        let asked = ask!(self, srv, Scp914ProcessingPickup { pickup: Pickup(net), kind, knob, position: out.into() });
+        let Some(asked) = asked else { return };
+        let results = self.upgrade_pickup(srv, net, asked.knob as u8);
+        let moved = Vector::from(<[f32; 3]>::from(asked.position)) - Vector::from(out);
+        if moved.norm_squared() > 0. && moved.iter().all(|v| v.is_finite()) {
+            for &net in &results {
+                let at = self.inventory.pickups.bodies.get(&net).map(|b| b.position + moved);
+                if let Some(at) = at {
+                    self.move_pickup(srv, net, at.into());
+                }
+            }
+        }
+        self.scp914_created(srv, &results);
+        let pickups = results.into_iter().map(Pickup).collect();
+        tell!(self, srv, Scp914ProcessedPickup { old: kind, pickups, knob: asked.knob });
     }
 
     fn scp914_offset(&self) -> Vector<f32> {
@@ -298,7 +345,13 @@ impl World {
         {
             return;
         }
-        self.override_position(srv, id, (Vector::from(position) + self.scp914_offset()).into());
+        let (player, knob) = (Player(id), KnobSetting::from_index(setting.into()).unwrap_or_default());
+        let out: [f32; 3] = (Vector::from(position) + self.scp914_offset()).into();
+        let asked = ask!(self, srv, Scp914ProcessingPlayer { player, knob, position: out.into() });
+        let Some(asked) = asked else { return };
+        self.override_position(srv, id, asked.position.into());
+        tell!(self, srv, Scp914ProcessedPlayer { player, knob });
+        let setting = asked.knob as u8;
         if mode & INVENTORY != INVENTORY {
             return;
         }
@@ -332,6 +385,10 @@ impl World {
             "Usable" | "Scp244" if self.usable_in_use(id, serial) => return,
             _ => {}
         }
+        let (player, knob) = (Player(id), KnobSetting::from_index(setting.into()).unwrap_or_default());
+        let asked = ask!(self, srv, Scp914ProcessingItem { player, item: Item(serial.into()), kind, knob });
+        let Some(knob) = asked.map(|e| e.knob) else { return };
+        let setting = knob as u8;
         // AllowHolster turns false while the pin is pulled or a cancellation runs.
         self.throw_cancellation(srv, id, serial, kind);
         let Some(source) = self.server_drop_item(srv, id, serial) else {
@@ -342,9 +399,12 @@ impl World {
             self.destroy_pickup(srv, source);
         }
         self.scp914_created(srv, &results);
+        let first = results.first().and_then(|net| self.pickup(*net)).map(|p| p.info.serial);
         for net in results {
             self.return_upgraded(srv, id, net);
         }
+        let item = first.filter(|s| self.inventory(id).is_some_and(|inv| inv.items.get(*s).is_some()));
+        tell!(self, srv, Scp914ProcessedItem { player, item: item.map(|s| Item(s.into())), old: kind, knob });
     }
 
     /// SubcomponentBase.ServerProcessScp914Creation: MagazineModule fills disruptors.

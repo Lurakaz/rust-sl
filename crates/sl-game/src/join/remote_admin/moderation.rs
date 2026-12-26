@@ -11,7 +11,15 @@ use crate::{
 };
 use crate::join::{ban_seconds, command_tokens};
 use sl_auth::bans::BanType;
+use sl_plugin::{api::Ban, command::CommandOrigin, events::BanIssuing, types::BanKind};
 use std::{fmt::Write, net::IpAddr};
+
+fn list_of(kind: BanKind) -> BanType {
+    match kind {
+        BanKind::UserId => BanType::UserId,
+        BanKind::Ip => BanType::Ip,
+    }
+}
 
 /// Scp330.CandyKindID.
 const CANDIES: [&str; 14] = [
@@ -97,10 +105,13 @@ impl World {
         name: &str,
         args: &[&str],
     ) -> Option<(bool, String)> {
-        let n = match sender {
-            CommandSender::Player(id) => Some(id),
-            CommandSender::Console => None,
-        };
+        let origin = if sender == CommandSender::Console { CommandOrigin::ServerConsole } else { CommandOrigin::RemoteAdmin };
+        self.run_command(srv, sender.player(), origin, name, args, |world, srv, name, args| {
+            world.game_admin_command(srv, sender, name, args)
+        })
+    }
+    fn game_admin_command(&mut self, srv: &mut Server, sender: CommandSender, name: &str, args: &[&str]) -> Option<(bool, String)> {
+        let n = sender.player();
         let audit = self.begin_audit(n, name, args);
         let reply = self
             .round_command(srv, sender, name, args, true)
@@ -134,8 +145,8 @@ impl World {
         };
         Some(match command {
             "ban" => self.ban_command(srv, n, bits, name, args),
-            "unban" => require(bits, &[2]).and_then(|_| need(2)).and_then(|_| self.unban_command(args)),
-            "offlineban" => self.offline_ban(n, bits, args),
+            "unban" => require(bits, &[2]).and_then(|_| need(2)).and_then(|_| self.unban_command(srv, args)),
+            "offlineban" => self.offline_ban(srv, n, bits, args),
             "gban-kick" => self.global_ban(srv, n, args),
             "externallookup" => self.external_lookup(srv, n, bits, args),
             "setconfig" => require(bits, &[18]).and_then(|_| self.set_config(srv, args)),
@@ -227,32 +238,68 @@ impl World {
             let name = self.ban_nickname(self.ra_nick(id).name());
             let reason = "You have been Globally Banned.";
             let issuer = self.sender_name(Some(n));
+            let address = peer.address();
             self.bans()?
-                .issue(BanType::Ip, &peer.address(), &name, &issuer, reason, u32::MAX)
+                .issue(BanType::Ip, &address, &name, &issuer, reason, u32::MAX)
                 .map_err(|e| e.to_string())?;
         }
         srv.kick(conn, &String::from_utf8_lossy(&text));
         Ok(format!("Done! Globally banned and kicked {target}."))
     }
 
-    fn bans(&self) -> Result<&sl_auth::bans::BanHandler, String> {
+    /// Puts a ban on its list. Plugins can change or stop it.
+    pub(crate) fn issue_ban(
+        &mut self,
+        srv: &mut Server,
+        kind: BanKind,
+        id: &str,
+        (nickname, issuer): (&str, &str),
+        reason: &str,
+        seconds: u32,
+    ) -> std::io::Result<()> {
+        let issued = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() as i64);
+        let ban = Ban {
+            kind,
+            id: id.into(),
+            nickname: nickname.into(),
+            issuer: issuer.into(),
+            reason: reason.into(),
+            issued,
+            expires: issued + i64::from(seconds),
+        };
+        let Some(BanIssuing { ban, .. }) = ask!(self, srv, BanIssuing { ban }) else { return Ok(()) };
+        let seconds = (ban.expires - ban.issued).clamp(1, u32::MAX.into()) as u32;
+        let list = self.bans().map_err(std::io::Error::other)?;
+        list.issue(list_of(ban.kind), &ban.id, &ban.nickname, &ban.issuer, &ban.reason, seconds)?;
+        tell!(self, srv, BanIssued { ban });
+        Ok(())
+    }
+    pub(crate) fn revoke_ban(&mut self, srv: &mut Server, kind: BanKind, id: &str) -> Result<(), String> {
+        if allowed!(self, srv, BanRevoking { kind, id: id.into() }) {
+            self.bans()?.remove(list_of(kind), id).map_err(|e| e.to_string())?;
+            tell!(self, srv, BanRevoked { kind, id: id.into() });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bans(&self) -> Result<&sl_auth::bans::BanHandler, String> {
         self.auth.moderation.as_ref().and_then(|m| m.bans()).ok_or_else(|| "Ban files unavailable".into())
     }
 
     /// UnbanCommand.
-    fn unban_command(&self, args: &[&str]) -> Reply {
+    fn unban_command(&mut self, srv: &mut Server, args: &[&str]) -> Reply {
         let kind = match args[0] {
-            "id" | "playerid" | "player" => BanType::UserId,
-            "ip" | "address" => BanType::Ip,
+            "id" | "playerid" | "player" => BanKind::UserId,
+            "ip" | "address" => BanKind::Ip,
             // C# prints the array itself.
             _ => return Err("Incorrect syntax! Usage: unbanSystem.String[]".into()),
         };
-        self.bans()?.remove(kind, args[1]).map_err(|e| e.to_string())?;
+        self.revoke_ban(srv, kind, args[1])?;
         Ok("Done!".into())
     }
 
     /// OfflineBanCommand.
-    fn offline_ban(&self, n: Option<u32>, bits: u64, args: &[&str]) -> Reply {
+    fn offline_ban(&mut self, srv: &mut Server, n: Option<u32>, bits: u64, args: &[&str]) -> Reply {
         if args.len() < 3 {
             return Err(
                 "To execute this command provide at least 3 arguments!\nUsage: oban AuthId/IP Address Duration Reason "
@@ -265,9 +312,9 @@ impl World {
         if !ip && !args[0].contains('@') {
             return Err("Target must be a valid UserID or IP (v4 or v6) address.".into());
         }
-        let kind = if ip { BanType::Ip } else { BanType::UserId };
-        self.bans()?
-            .issue(kind, args[0], "Unknown - offline ban", &self.sender_name(n), &args[2..].join(" "), seconds as u32)
+        let kind = if ip { BanKind::Ip } else { BanKind::UserId };
+        let issuer = self.sender_name(n);
+        self.issue_ban(srv, kind, args[0], ("Unknown - offline ban", &issuer), &args[2..].join(" "), seconds as u32)
             .map_err(|e| e.to_string())?;
         let label = if ip { "IP address" } else { "UserID" };
         Ok(format!("{label} {} has been banned from this server.", args[0]))
@@ -337,6 +384,11 @@ impl World {
         if let Some((net, component)) = self.config_sync {
             self.edit::<SyncConfig>(net, component, 0b11).copy_vars(&next);
         }
+    }
+
+    pub(crate) fn set_friendly_fire(&mut self, enabled: bool) {
+        self.auth.config.friendly_fire = enabled;
+        self.refresh_scene_config();
     }
 
     /// RAConfigCommand.

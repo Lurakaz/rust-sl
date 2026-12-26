@@ -1,6 +1,7 @@
 //! Commands shared by the game console and Remote Admin.
 use super::*;
 use crate::join::command_tokens;
+use sl_plugin::{api::Player, command::CommandOrigin};
 
 /// HelpCommand.GetCommandList.
 fn command_list(commands: &[permissions::Node], header: &str) -> String {
@@ -53,23 +54,54 @@ impl World {
         let Some((&name, args)) = tokens.split_first() else {
             return;
         };
-        let name = name.to_ascii_lowercase();
-        let reply = match name.as_str() {
-            "ow" | "overwatch" | "ovr" => self.dot_overwatch(srv, id, args),
-            "groups" => self.groups_text(Some(id)),
-            "isrust" => Ok(isrust::reply()),
-            _ => {
-                let Some(reply) = self.shared_command(srv, Some(id), &name, args, true) else {
-                    self.game_console(srv, id, "Command not found.", "red");
-                    return;
-                };
-                reply
-            }
-        };
+        let reply = self.run_command(srv, Some(id), CommandOrigin::ClientConsole, name, args, |world, srv, name, args| {
+            Some(match world.dot_command(srv, id, &name.to_ascii_lowercase(), args)? {
+                Ok(text) => (true, text),
+                Err(text) => (false, text),
+            })
+        });
         match reply {
-            Ok(text) => self.game_console(srv, id, &text, "green"),
-            Err(text) => self.game_console(srv, id, &text, "magenta"),
+            Some((true, text)) => self.game_console(srv, id, &text, "green"),
+            Some((false, text)) => self.game_console(srv, id, &text, "magenta"),
+            None => self.game_console(srv, id, "Command not found.", "red"),
         }
+    }
+    fn dot_command(&mut self, srv: &mut Server, id: u32, name: &str, args: &[&str]) -> Option<Result<String, String>> {
+        match name {
+            "ow" | "overwatch" | "ovr" => Some(self.dot_overwatch(srv, id, args)),
+            "groups" => Some(self.groups_text(Some(id))),
+            "isrust" => Some(Ok(isrust::reply())),
+            _ => self.shared_command(srv, Some(id), name, args, true),
+        }
+    }
+    /// Shows or hides a badge if the plugins agree.
+    fn show_badge(
+        &mut self,
+        srv: &mut Server,
+        id: u32,
+        visible: bool,
+        done: &str,
+        change: impl FnOnce(&mut Self, &mut Server),
+    ) -> std::result::Result<String, String> {
+        let player = Player(id);
+        if !allowed!(self, srv, PlayerChangingBadge { player, visible }) {
+            return Err("A plugin does not allow this.".into());
+        }
+        change(self, srv);
+        tell!(self, srv, PlayerChangedBadge { player, visible });
+        Ok(done.into())
+    }
+
+    /// HelpCommand, with the commands of plugins.
+    pub(super) fn help_command(&self, args: &[&str], commands: &[permissions::Node], client: bool) -> Result<String, String> {
+        if let Some(text) = args.first().and_then(|name| self.plugin_help(name, client)) {
+            return Ok(text);
+        }
+        let mut text = help(args, commands)?;
+        if args.is_empty() {
+            text += &self.plugin_command_list(client);
+        }
+        Ok(text)
     }
 
     pub(super) fn shared_command(
@@ -95,7 +127,7 @@ impl World {
             }
             "help" => {
                 let handlers = permissions::handlers();
-                help(args, if dot { &handlers.client } else { &handlers.ra })
+                self.help_command(args, if dot { &handlers.client } else { &handlers.ra }, dot)
             }
             "noop" => Ok(String::new()),
             "echo" if !access => Err("You don't have permissions to use this command!".into()),
@@ -132,8 +164,7 @@ impl World {
                     if self.sessions[&id].badge.is_none() {
                         Err("You don't have a global tag.".into())
                     } else {
-                        self.set_badge(srv, id, true);
-                        Ok("Global tag refreshed.".into())
+                        self.show_badge(srv, id, true, "Global tag refreshed.", |w, srv| w.set_badge(srv, id, true))
                     }
                 } else {
                     Err(in_game.into())
@@ -141,8 +172,7 @@ impl World {
             }
             "showtag" | "tag" | "stag" | "st" | "sh" => {
                 if let Some(id) = n {
-                    self.refresh_local(srv, id, false);
-                    Ok("Local tag refreshed.".into())
+                    self.show_badge(srv, id, true, "Local tag refreshed.", |w, srv| w.refresh_local(srv, id, false))
                 } else {
                     Err(in_game.into())
                 }
@@ -155,14 +185,12 @@ impl World {
                         .get::<ServerRoles>(id, 0)
                         .is_some_and(|r| r.badge.0.as_ref().is_some_and(|b| !b.is_empty()))
                     {
-                        self.set_badge(srv, id, false);
-                        Ok("Tag hidden.".into())
+                        self.show_badge(srv, id, false, "Tag hidden.", |w, srv| w.set_badge(srv, id, false))
                     } else if self
                         .get::<ServerRoles>(id, 0)
                         .is_some_and(|r| r.text.0.is_some())
                     {
-                        self.refresh_local(srv, id, true);
-                        Ok("Tag hidden.".into())
+                        self.show_badge(srv, id, false, "Tag hidden.", |w, srv| w.refresh_local(srv, id, true))
                     } else {
                         Err("Your don't have any badge.".into())
                     }

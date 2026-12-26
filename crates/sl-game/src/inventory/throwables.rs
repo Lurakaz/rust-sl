@@ -12,6 +12,7 @@ use rapier3d::{
 use serde::Deserialize;
 use sl_core::{Server, RELIABLE};
 use sl_mirror::{message_id, NetworkReader, NetworkWriter};
+use sl_plugin::api::{self, Pickup, Player};
 
 const AUDIO: &str =
     "InventorySystem.Items.ThrowableProjectiles.ThrowableNetworkHandler+ThrowableItemAudioMessage";
@@ -362,28 +363,33 @@ impl World {
         } else {
             UnitQuaternion::identity()
         };
-        let full = msg.kind == request::FULL;
+        let (player, item) = (Player(id), api::Item(msg.serial.into()));
+        let full_force = msg.kind == request::FULL;
+        let Some(asked) = ask!(self, srv, PlayerThrowingProjectile { player, item, kind, full_force }) else {
+            self.deny_throw(srv, id, msg.serial);
+            return;
+        };
+        let full = asked.full_force;
         let cooked = data.cooked.filter(|_| self.throws_cooked(self.throw_state(msg.serial).throw));
         let settings = if full { cooked.unwrap_or(data.full) } else { data.weak };
         let velocity = limited(finite(msg.velocity).unwrap_or_else(Vector::zeros));
-        if self
-            .server_throw(
-                srv,
-                id,
-                msg.serial,
-                kind,
-                (start, rotation),
-                settings.velocity,
-                settings.upwards,
-                Vector::from(settings.torque),
-                velocity,
-            )
-            .is_none()
-        {
+        let thrown = self.server_throw(
+            srv,
+            id,
+            msg.serial,
+            kind,
+            (start, rotation),
+            settings.velocity,
+            settings.upwards,
+            Vector::from(settings.torque),
+            velocity,
+        );
+        let Some(net) = thrown else {
             self.deny_throw(srv, id, msg.serial);
             return;
-        }
-        self.throw_audio(srv, msg.serial, msg.kind);
+        };
+        self.throw_audio(srv, msg.serial, if full { request::FULL } else { request::WEAK });
+        tell!(self, srv, PlayerThrewProjectile { player, pickup: Pickup(net), kind, full_force: full });
     }
 
     /// ThrowableItem.ServerThrow.
@@ -439,6 +445,35 @@ impl World {
         self.projectile_thrown(srv, net, owner);
         let text = format!("{} threw {kind:?}.", self.logged_name(id));
         self.log(crate::server_logs::Module::Throwable, crate::server_logs::Type::GameEvent, &text);
+        Some(net)
+    }
+
+    /// A projectile that flies without anybody throwing it.
+    pub(crate) fn throw_projectile(
+        &mut self,
+        srv: &mut Server,
+        (kind, serial): (ItemType, u16),
+        position: [f32; 3],
+        velocity: Vector<f32>,
+        owner: Option<u32>,
+        fuse: Option<f32>,
+    ) -> Option<u32> {
+        let data = throwable(kind)?;
+        let asset = data.projectile.as_ref()?.asset;
+        let flags = if data.repickupable { 0 } else { Info::LOCKED };
+        let info = Info { kind, serial, weight: template(kind).map_or(1., |t| t.weight), flags };
+        let net = self.spawn_pickup_prefab(srv, asset, info, position, [0., 0., 0., 1.], |_| {})?;
+        if let Some(body) = self.inventory.pickups.bodies.get_mut(&net) {
+            body.previous_owner = owner;
+            body.velocity = velocity;
+            body.wake();
+        }
+        self.launch(srv, net, velocity);
+        let footprint = owner.map_or_else(crate::damage::Footprint::default, |id| self.footprint(id));
+        self.projectile_thrown(srv, net, footprint);
+        if let Some(seconds) = fuse {
+            self.set_fuse(srv, net, seconds);
+        }
         Some(net)
     }
 

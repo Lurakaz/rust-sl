@@ -71,7 +71,7 @@ impl World {
         let lower = command.to_ascii_lowercase();
         let reply = if let Some(op) = Op::parse(command) {
             check_permission(permissions, FACILITY_MANAGEMENT)
-                .map(|()| self.base_door_command(command, op, args))
+                .map(|()| self.base_door_command(srv, command, op, args))
         } else if matches!(lower.as_str(), "doortp" | "dtp" | "doorteleport") {
             check_permission(permissions, PLAYERS_MANAGEMENT)
                 .map(|()| self.door_tp_command(srv, command, args))
@@ -84,7 +84,7 @@ impl World {
     }
 
     /// BaseDoorCommand.Execute.
-    fn base_door_command(&mut self, command: &str, op: Op, args: &[&str]) -> Reply {
+    fn base_door_command(&mut self, srv: &mut Server, command: &str, op: Op, args: &[&str]) -> Reply {
         let Some(&first) = args.first() else {
             return (
                 false,
@@ -124,7 +124,7 @@ impl World {
                 }
             }
             if op.allow_non_damageable() || d.damageable() {
-                self.door_command_target(op, i);
+                self.door_command_target(srv, op, i);
                 if let Some(label) = label.filter(|l| !l.is_empty()) {
                     affected += ", ";
                     affected += label;
@@ -149,17 +149,17 @@ impl World {
     }
 
     /// BaseDoorCommand.OnTargetFound overrides.
-    fn door_command_target(&mut self, op: Op, i: usize) {
+    fn door_command_target(&mut self, srv: &mut Server, op: Op, i: usize) {
         match op {
             Op::Open => self.door_set_target(i, true),
             Op::Close => self.door_set_target(i, false),
             Op::Lock => self.door_change_lock(i, lock::ADMIN_COMMAND, true),
             Op::Unlock => self.door_change_lock(i, lock::ADMIN_COMMAND, false),
             Op::Destroy => {
-                self.damage_door(i, 65535., damage::SERVER_COMMAND, None);
+                self.damage_door(srv, i, 65535., damage::SERVER_COMMAND, None);
             }
             Op::Repair => {
-                self.repair_door(i);
+                self.repair_door(srv, i);
             }
         }
     }

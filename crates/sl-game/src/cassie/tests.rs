@@ -104,11 +104,11 @@ async fn scp_terminations_merge_while_waiting() {
     l.set_role(b, Role::Scp049);
     l.set_role(c, Role::Scp096);
     let warhead = DamageHandler::new(Kind::Warhead, -1., Footprint::default());
-    l.world.cassie_scp_termination(a, &warhead);
-    l.world.cassie_scp_termination(b, &warhead);
+    l.world.cassie_scp_termination(&mut l.server, a, &warhead);
+    l.world.cassie_scp_termination(&mut l.server, b, &warhead);
     assert_eq!(l.world.cassie.queue.len(), 1);
     let decon = DamageHandler::universal(-1., translations::DECONTAMINATION);
-    l.world.cassie_scp_termination(c, &decon);
+    l.world.cassie_scp_termination(&mut l.server, c, &decon);
     assert_eq!(l.world.cassie.queue.len(), 2);
     let mut first = l.world.cassie.queue.remove(0);
     first.glitch_scale = 0.;

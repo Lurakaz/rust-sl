@@ -3,7 +3,7 @@
 use crate::HashMap;
 use super::{room_coords, Layout, Vec3};
 use serde::Deserialize;
-use std::sync::OnceLock;
+use std::{borrow::Cow, sync::OnceLock};
 
 #[derive(Deserialize, Copy, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -25,7 +25,7 @@ pub(crate) struct Camera {
 pub(super) struct Cameras {
     ordered: Vec<(Kind, Camera)>,
     /// Scp079Camera.Label, in the order of `ordered`.
-    labels: Vec<&'static str>,
+    labels: Vec<Cow<'static, str>>,
     pub(super) intercom: Option<Vec3>,
 }
 impl Layout {
@@ -59,7 +59,7 @@ impl Layout {
                     .position(|(_, other)| camera.precedes(*other))
                     .unwrap_or(self.cameras.ordered.len());
                 self.cameras.ordered.insert(at, (kind, camera));
-                self.cameras.labels.insert(at, label);
+                self.cameras.labels.insert(at, label.as_str().into());
             }
         }
     }
@@ -69,7 +69,7 @@ impl Layout {
     }
     /// Scp079CameraToy.OnStartServer: a new last SyncId, in the toy's room or
     /// the one whose origin is closest.
-    pub(crate) fn add_camera(&mut self, position: Vec3, label: &'static str) -> (u16, usize) {
+    pub(crate) fn add_camera(&mut self, position: Vec3, label: Cow<'static, str>) -> (u16, usize) {
         let closest = |r: &super::Placed| super::distance2(r.position, position);
         let nearest = || {
             let rooms = self.rooms.iter().enumerate();
@@ -82,6 +82,14 @@ impl Layout {
         self.cameras.labels.push(label);
         (self.cameras.ordered.len() as u16, room)
     }
+    /// Scp079CameraToy.Label and the transform of its camera.
+    pub(crate) fn change_camera(&mut self, id: u16, position: Vec3, label: &str) {
+        let Some(i) = usize::from(id).checked_sub(1).filter(|i| *i < self.cameras.ordered.len()) else { return };
+        self.cameras.ordered[i].1.position = position;
+        if self.cameras.labels[i] != label {
+            self.cameras.labels[i] = label.to_owned().into();
+        }
+    }
     /// Scp079InteractableBase.OnDestroy keeps the emptied SyncId.
     pub(crate) fn remove_camera(&mut self, id: u16) {
         if let Some(slot) = usize::from(id).checked_sub(1).and_then(|i| self.cameras.ordered.get_mut(i)) {
@@ -89,9 +97,9 @@ impl Layout {
         }
     }
     /// Label and SyncId of every Scp079Camera.
-    pub(crate) fn camera_labels(&self) -> impl Iterator<Item = (&'static str, u16)> + '_ {
+    pub(crate) fn camera_labels(&self) -> impl Iterator<Item = (&str, u16)> + '_ {
         let list = self.cameras.ordered.iter().zip(&self.cameras.labels).enumerate();
-        list.filter(|(_, (c, _))| c.0 != Kind::Speaker).map(|(i, (_, label))| (*label, i as u16 + 1))
+        list.filter(|(_, (c, _))| c.0 != Kind::Speaker).map(|(i, (_, label))| (&**label, i as u16 + 1))
     }
     pub(crate) fn first_camera(&self, surface: bool) -> u16 {
         let list = &self.cameras.ordered;

@@ -391,11 +391,11 @@ mod tests {
         l.world.tick_computer(&mut l.server, n, 100.);
         let zone = l.world.computer_camera(n).unwrap().zone;
         let from = l.world.computer_camera(n).unwrap().position;
-        let labels: Vec<_> = l.world.layout.camera_labels().collect();
-        let (label, id) = *labels.iter().find(|c| {
+        let labels: Vec<_> = l.world.layout.camera_labels().map(|(label, id)| (label.to_owned(), id)).collect();
+        let (label, id) = labels.iter().find(|c| {
             let camera = l.world.layout.camera(c.1).unwrap();
             camera.zone == zone && camera.position != from
-        }).unwrap();
+        }).unwrap().clone();
         let to = l.world.layout.camera(id).unwrap().position;
         run(&mut l, n, "CameraSwitch", &format!("\"{label}\" #{id}").replace(' ', "_"));
         assert_eq!(l.world.computer_camera(n).unwrap().position, from, "the switch takes time");

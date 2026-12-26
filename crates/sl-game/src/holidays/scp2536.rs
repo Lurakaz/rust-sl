@@ -328,7 +328,7 @@ mod tests {
             l.set_role(id, Role::ClassD);
             l.server.identity_mut(id).unwrap().position = [spot[0] + 1.6, spot[1], spot[2]];
         }
-        l.world.force_round_start(&l.server);
+        l.world.force_round_start(&mut l.server);
         (l, spot)
     }
     #[tokio::test]

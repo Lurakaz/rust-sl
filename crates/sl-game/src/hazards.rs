@@ -13,6 +13,7 @@ use crate::{
 };
 use sl_core::{Identity, Server, RELIABLE};
 use sl_mirror::{rpc::function_hash, sync, NetworkWriter, Result};
+use sl_plugin::{api::{Hazard, HazardKind, Player}, events::PlayerLeftHazard};
 use std::collections::BTreeMap;
 
 /// TantrumObj, SnowPoop - TantrumObj (Christmas Scp173TantrumAbility variant).
@@ -135,6 +136,32 @@ impl World {
         Some(net)
     }
 
+    /// The kind, the place and the owner of a hazard.
+    pub(crate) fn hazard(&self, net: u32) -> Option<(HazardKind, [f32; 3], Option<u32>)> {
+        if let Some(t) = self.hazards.tantrums.get(&net).filter(|t| t.active()) {
+            return Some((HazardKind::Tantrum, t.root, None));
+        }
+        if let Some((source, owner)) = self.hazards.clouds.get(&net).map(|c| c.place()) {
+            return Some((HazardKind::AmnesticCloud, source, Some(owner)));
+        }
+        self.hazards.map.sinkhole(net).map(|source| (HazardKind::Sinkhole, source, None))
+    }
+    pub(crate) fn hazard_ids(&self) -> Vec<u32> {
+        let tantrums = self.hazards.tantrums.iter().filter(|t| t.1.active()).map(|t| *t.0);
+        tantrums.chain(self.hazards.clouds.keys().copied()).chain(self.hazards.map.sinkhole_ids()).collect()
+    }
+    pub(crate) fn destroy_hazard(&mut self, srv: &mut Server, net: u32) {
+        match self.hazard(net).map(|h| h.0) {
+            Some(HazardKind::Tantrum) => self.destroy_tantrum(srv, net, false),
+            Some(HazardKind::AmnesticCloud) => self.destroy_cloud(net),
+            Some(HazardKind::Sinkhole) => {
+                self.hazards.map.forget_sinkhole(net);
+                srv.destroy(net, self);
+            }
+            None => {}
+        }
+    }
+
     fn set_stained(&mut self, id: u32, duration: f32) {
         self.enable_hazard_effect(id, MovementEffect::Stained as usize, duration);
     }
@@ -161,6 +188,11 @@ impl World {
         if t.active() && !self.hazard_ignores(id) {
             self.set_stained(id, 2.);
         }
+        self.tell_left_hazard(net, id);
+    }
+    /// Somebody is not in a hazard any more.
+    pub(crate) fn tell_left_hazard(&mut self, net: u32, id: u32) {
+        self.tell_later(|_| PlayerLeftHazard { player: Player(id), hazard: Hazard(net) });
     }
 
     /// TantrumEnvironmentalHazard.ServerDestroy.
@@ -252,8 +284,12 @@ impl World {
                         self.set_stained(id, 1.);
                     } else if self.hazards.tantrums[&net].active() && !self.hazard_ignores(id) {
                         // OnEnter.
-                        self.hazards.tantrums.get_mut(&net).unwrap().affected.push(id);
-                        self.set_stained(id, 1.);
+                        let (player, hazard) = (Player(id), Hazard(net));
+                        if allowed!(self, srv, PlayerEnteringHazard { player, hazard }) {
+                            self.hazards.tantrums.get_mut(&net).unwrap().affected.push(id);
+                            self.set_stained(id, 1.);
+                            tell!(self, srv, PlayerEnteredHazard { player, hazard });
+                        }
                     }
                 } else if affected {
                     self.tantrum_exit(net, id);

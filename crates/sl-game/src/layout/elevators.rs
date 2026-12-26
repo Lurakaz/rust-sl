@@ -13,6 +13,7 @@ use rapier3d::prelude::*;
 use serde::Deserialize;
 use sl_core::{ComponentMeta, Identity, Server};
 use sl_mirror::{NetworkWriter, Result};
+use sl_plugin::api::{Elevator, Player};
 use std::collections::BTreeMap;
 
 mod commands;
@@ -174,7 +175,7 @@ enum Phase {
     Opening,
 }
 pub(crate) struct Chamber {
-    group: i32,
+    pub(crate) group: i32,
     spawning: spawning::Spawning,
     prefab: &'static Prefab,
     net: u32,
@@ -201,12 +202,26 @@ impl Chamber {
     fn returns(&self) -> bool {
         matches!(self.prefab.asset, 1939239137 | 1323017091)
     }
+    pub(crate) fn position(&self) -> Vec3 {
+        self.pose.translation.vector.into()
+    }
+    /// The level it is at or on its way to.
+    pub(crate) fn level(&self) -> usize {
+        self.to
+    }
+    pub(crate) fn levels(&self) -> usize {
+        self.stops.len()
+    }
+    /// The reasons any of its doors is locked for.
+    pub(crate) fn locks(&self) -> u16 {
+        self.stops.iter().fold(0, |bits, stop| bits | stop.locks)
+    }
     /// ElevatorChamber.IsReadyForUserInput with this DestinationDoor.
     pub(crate) fn at(&self, level: usize) -> bool {
         self.elapsed.is_none() && self.queued.is_none() && self.to == level
     }
     /// ElevatorChamber.CurSequence.
-    fn sequence(&self) -> i32 {
+    pub(crate) fn sequence(&self) -> i32 {
         match (self.elapsed, self.phase) {
             (None, _) => 5,
             (_, Phase::Starting) => 0,
@@ -403,6 +418,10 @@ impl Layout {
     }
     pub(crate) fn elevator(&self, id: u8) -> Option<&Chamber> {
         self.elevators.get(usize::from(id.checked_sub(1)?))
+    }
+    /// The lift a waypoint belongs to.
+    pub(crate) fn elevator_index(&self, waypoint: u8) -> Option<usize> {
+        usize::from(waypoint).checked_sub(1).filter(|i| *i < self.elevators.len())
     }
     pub(crate) fn anchor_yaw(&self, id: u8) -> f32 {
         match self.toy_waypoint(id) {
@@ -641,7 +660,7 @@ impl World {
         }
     }
 
-    fn lock_lift_stop(&mut self, index: usize, level: usize, reason: u16, lock: bool) {
+    pub(crate) fn lock_lift_stop(&mut self, index: usize, level: usize, reason: u16, lock: bool) {
         let stop = &mut self.layout.elevators[index].stops[level];
         let old = stop.locks;
         let bits = if lock { old | reason } else { old & !reason };
@@ -694,7 +713,7 @@ impl World {
         }
     }
 
-    fn queue_destination(&mut self, index: usize, destination: usize) {
+    pub(crate) fn queue_destination(&mut self, index: usize, destination: usize) {
         let c = &mut self.layout.elevators[index];
         if c.elapsed.is_some() {
             c.queued = Some(destination);
@@ -715,7 +734,7 @@ impl World {
         }
     }
 
-    pub(crate) fn interact_elevator(&mut self, srv: &Server, player: u32, target: u32, panel: u8) {
+    pub(crate) fn interact_elevator(&mut self, srv: &mut Server, player: u32, target: u32, panel: u8) {
         if !self.movement.active(player) {
             return;
         }
@@ -733,7 +752,11 @@ impl World {
         let c = &self.layout.elevators[index];
         let destination = (c.to + 1) % c.stops.len();
         self.set_movement_effect(player, crate::MovementEffect::Invisible, 0);
-        self.move_chamber(index, destination);
+        let (by, elevator) = (Player(player), Elevator(index as u32));
+        if allowed!(self, srv, PlayerInteractingElevator { player: by, elevator }) {
+            self.move_chamber(index, destination);
+            tell!(self, srv, PlayerInteractedElevator { player: by, elevator });
+        }
     }
 
     /// Scp079ElevatorStateChanger.ServerProcessCmd after the aux check: the
@@ -1201,4 +1224,30 @@ async fn riding_a_turning_elevator() {
     world.update_movement(&mut srv, 0.05);
     assert_ne!(world.current_role(player).unwrap().point.waypoint, waypoint);
     net.stop();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn plugins_can_keep_somebody_from_sending_a_chamber() {
+    use crate::plugins::tests::Spy;
+    use sl_plugin::events::{PlayerInteractedElevator, PlayerInteractingElevator};
+    let mut l = crate::test_support::Lobby::new(1, Default::default()).await;
+    l.world.generate_layout(&mut l.server, 1);
+    let id = l.players[0];
+    l.set_role(id, crate::roles::RoleTypeId::ClassD);
+    let spy = Spy::new(&mut l);
+    let lift = l.world.layout.elevators.iter().position(|c| c.stops.len() == 2 && c.prefab.arrival_level.is_none()).unwrap();
+    let c = &l.world.layout.elevators[lift];
+    let (panel, _, point) = c.prefab.panels[0];
+    let (net, before, at) = (c.net, c.to, c.pose * Point::from(point));
+    l.world.override_position(&mut l.server, id, at.into());
+    spy.on(|e: &mut PlayerInteractingElevator| e.cancel());
+    l.interact(id, net, panel);
+    assert_eq!(spy.took::<PlayerInteractingElevator>()[0].elevator, Elevator(lift as u32));
+    assert_eq!(l.world.layout.elevators[lift].to, before);
+    assert!(spy.took::<PlayerInteractedElevator>().is_empty());
+    spy.on(|_: &mut PlayerInteractingElevator| {});
+    l.interact(id, net, panel);
+    assert_eq!(l.world.layout.elevators[lift].to, 1 - before);
+    assert_eq!(spy.took::<PlayerInteractedElevator>()[0].player, Player(id));
 }
