@@ -165,7 +165,7 @@ struct Token {
     claims: crate::permissions::Claims,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Signed {
     pub token: String,
     pub signature: String,
@@ -510,8 +510,10 @@ impl Auth {
         let nick = clean_nick(Some(&nickname(&t)?), false);
         let shown = nick.as_deref().unwrap_or_else(|bad| bad.nick());
         let hashed = hash_id(&t.user_id);
+        // The client or its token can ask for it.
+        let do_not_track = t.do_not_track || flags & 4 != 0;
         let synced =
-            if t.user_id.ends_with("@steam") && flags & 4 == 0 && !t.do_not_track && !t.sync_hashed
+            if t.user_id.ends_with("@steam") && !do_not_track && !t.sync_hashed
             {
                 t.user_id.clone()
             } else {
@@ -550,7 +552,7 @@ impl Auth {
             },
         };
         Ok(Accepted {
-            do_not_track: t.do_not_track,
+            do_not_track,
             bypass_bans: t.bypass_bans,
             mutes: if t.bypass_bans {
                 Mutes(0)
@@ -789,6 +791,7 @@ mod tests {
             .is_err());
         preauthenticate();
         let accepted = check(&w, &challenge, 2, "192.0.2.5").unwrap();
+        assert!(accepted.do_not_track);
         assert_eq!(accepted.synced, hash_id("abc@steam"));
         assert_eq!(accepted.nick.as_deref(), Ok("Jo"));
         assert_eq!(accepted.mute_notices, Mutes(4));

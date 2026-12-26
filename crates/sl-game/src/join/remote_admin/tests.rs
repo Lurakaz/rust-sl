@@ -181,6 +181,41 @@ async fn encrypted_roster_selection_and_clipboard_follow_viewer_rights() {
 }
 
 #[tokio::test]
+async fn northwood_staff_get_the_token_of_a_player() {
+    use crate::{auth::Signed, join::reports::Identity};
+    let mut l = Lobby::new(2, Default::default()).await;
+    let [a, b] = [l.players[0], l.players[1]];
+    l.world.edit::<NicknameSync>(b, 3, 8).nick = Text(Some("Mia Wong".into()));
+    let signed = Signed { token: "dG9rZW4=".into(), signature: "c2ln".into() };
+    l.world.sessions.get_mut(&b).unwrap().identity = Some(Identity { signed, pem: String::new() });
+    l.drain();
+    const TOKEN: &str = r#"{"token":"dG9rZW4=","signature":"c2ln"}"#;
+
+    // Even an owner of the server isn't part of the global banning team.
+    l.world.sessions.get_mut(&a).unwrap().permissions = u32::MAX as u64;
+    assert!(request(&mut l, 1, "$5 1 2").is_empty());
+    l.world.sessions.get_mut(&a).unwrap().permissions = 1 << 9;
+    assert!(request(&mut l, 2, "$3 2.").is_empty());
+
+    l.world.sessions.get_mut(&a).unwrap().global_kick = true;
+    let found = format!("$5 1 {TOKEN}");
+    // By id, by name, someone who isn't there and someone without a token.
+    let queries = [("$5 1 2", &*found), ("$5 0 mia wong", &*found), ("$5 0 mia", "$5 0"), ("$5 1 1", "$5 0")];
+    for (counter, (query, answer)) in (3..).zip(queries) {
+        assert_eq!(request(&mut l, counter, query), [(1, answer.into())], "{query}");
+    }
+
+    let shown = request(&mut l, 7, "$3 2.");
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0].0, 3);
+    assert!(shown[0].1.starts_with("PlayerInfo#<color=white>Displayed Authentication token of player Mia Wong"));
+    assert_eq!(shown[1], (1, format!("$2 1 {TOKEN}")));
+    let missing = request(&mut l, 8, "$3 1.");
+    assert_eq!(missing.len(), 1);
+    assert!(missing[0].0 == 2 && missing[0].1.starts_with("PlayerInfo#Can't obtain auth token."));
+}
+
+#[tokio::test]
 async fn commands_use_recyclable_ids_permissions_and_real_gameplay_handlers() {
     use crate::round::CommandSender;
     let mut l = Lobby::new(

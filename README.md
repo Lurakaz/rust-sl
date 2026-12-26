@@ -252,10 +252,19 @@ with the steps to reproduce it.
 
 ## License
 
-Copyright © 2026 [TryPr0x](https://trypr0x.lol). Licensed under
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). You may use, modify and
-share it for non-commercial purposes with attribution, and derivatives must use the same license.
-See [`LICENSE`](LICENSE).
+The original work in this repository is Copyright © 2026 [TryPr0x](https://trypr0x.lol) and
+licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). You may use,
+modify and share it for non-commercial purposes with attribution, and derivatives must use the
+same license. See [`LICENSE`](LICENSE).
+
+That license does not cover what comes from the game:
+
+- **Data.** The files in [`data/`](data/) are extracted from the SCP: Secret Laboratory dedicated
+  server by Northwood Studios and converted to other formats. Most of the game's assets are under
+  [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), and the `license.txt` of the
+  game lists the exceptions. Those terms apply to the data, not the ones above.
+- **Code.** The source code of the original server is Copyright © Hubert Moszka Northwood, all
+  rights reserved. rust-sl follows its decompiled logic, and nothing here grants rights to it.
 
 <sub>SCP: Secret Laboratory is a trademark of Northwood Studios. This project is not affiliated
 with or endorsed by Northwood Studios.</sub>

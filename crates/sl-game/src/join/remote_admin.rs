@@ -166,22 +166,8 @@ impl World {
                 self.sessions.get_mut(&n).unwrap().panel(srv, log, &text);
             }
             Ok(1) => self.player_info(srv, n, data),
-            Ok(3) if viewer.global_kick || viewer.permissions & (1 << 20) != 0 => {
-                let (targets, _) = self.ra_targets(&data.split(' ').collect::<Vec<_>>());
-                if targets.len() == 1 {
-                    // Auth verification retains no reusable login credentials.
-                    let s = self.sessions.get_mut(&n).unwrap();
-                    s.channel.ra_response(srv,s.conn,false,true,"PlayerInfo#Can't obtain auth token. Is server using offline mode or you selected the host?","PlayerInfo");
-                }
-            }
-            Ok(5)
-                if viewer.global_kick
-                    && data
-                        .split_once(' ')
-                        .is_some_and(|(v, _)| v.parse::<i32>().is_ok()) =>
-            {
-                self.sessions.get_mut(&n).unwrap().panel(srv, false, "$5 0");
-            }
+            Ok(3) if viewer.global_kick || viewer.permissions & (1 << 20) != 0 => self.player_auth(srv, n, data),
+            Ok(5) if viewer.global_kick => self.global_ban_token(srv, n, data),
             Ok(7) => {
                 // RaClientDataRequest writes its prefix twice.
                 let text = format!(
@@ -374,6 +360,54 @@ impl World {
         if !multi {
             s.panel(srv, false, &format!("$2 0 {}", clip[1]));
         }
+    }
+
+    fn auth_token(&self, id: u32) -> Option<String> {
+        Some(self.sessions.get(&id)?.identity.as_ref()?.token())
+    }
+    /// RaPlayerAuth: the signed token of one player, shown as a QR code.
+    fn player_auth(&mut self, srv: &mut Server, n: u32, data: &str) {
+        let (targets, _) = self.ra_targets(&data.split(' ').collect::<Vec<_>>());
+        let &[id] = targets.as_slice() else { return };
+        let Some(token) = self.auth_token(id) else {
+            let s = self.sessions.get_mut(&n).unwrap();
+            let text = "PlayerInfo#Can't obtain auth token. Is server using offline mode or you selected the host?";
+            s.channel.ra_response(srv, s.conn, false, true, text, "PlayerInfo");
+            return;
+        };
+        let text = format!(
+            "{} accessed authentication token of player {} ({}).",
+            self.sender_name(Some(n)),
+            self.player_id(id).unwrap_or_default(),
+            self.ra_nick(id).name()
+        );
+        self.log(crate::server_logs::Module::DataAccess, crate::server_logs::Type::Misc, &text);
+        let text = format!(
+            "PlayerInfo#<color=white>Displayed Authentication token of player {}</color>",
+            self.logged_name(id)
+        );
+        let s = self.sessions.get_mut(&n).unwrap();
+        s.channel.ra_response(srv, s.conn, true, true, &text, "null");
+        s.panel(srv, false, &format!("$2 1 {token}"));
+    }
+    /// RaGlobalBan: the clients of the global banning team ask for the signed
+    /// token of the player they are about to report to the central servers.
+    fn global_ban_token(&mut self, srv: &mut Server, n: u32, data: &str) {
+        let Some((Ok(mode), target)) = data.split_once(' ').map(|(mode, target)| (mode.parse::<i32>(), target)) else {
+            return;
+        };
+        let found = self.hub_ids().into_iter().find(|&id| {
+            if mode == 1 {
+                self.player_id(id).is_some_and(|player| player.to_string() == target)
+            } else {
+                self.ra_nick(id).name().to_uppercase() == target.to_uppercase()
+            }
+        });
+        let text = match found.and_then(|id| self.auth_token(id)) {
+            Some(token) => format!("$5 1 {token}"),
+            None => "$5 0".into(),
+        };
+        self.sessions.get_mut(&n).unwrap().panel(srv, false, &text);
     }
 
     fn player_details(&self, srv: &Server, bits: u64, id: u32, text: &mut String) {

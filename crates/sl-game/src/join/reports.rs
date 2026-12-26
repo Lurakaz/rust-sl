@@ -57,8 +57,8 @@ pub(crate) struct Identity {
 }
 impl Identity {
     /// `PlayerAuthenticationManager.GetAuthToken`.
-    fn token(&self) -> String {
-        serde_json::json!({ "token": self.signed.token, "signature": self.signed.signature }).to_string()
+    pub fn token(&self) -> String {
+        serde_json::to_string(&self.signed).unwrap()
     }
 }
 

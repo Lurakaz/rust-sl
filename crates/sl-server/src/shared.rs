@@ -120,11 +120,12 @@ impl PreauthHooks for Hooks {
     fn server_verified(&self) -> bool {
         self.0.verified.load(Ordering::Relaxed)
     }
+    // Verified servers can't turn these two off (PermissionsHandler).
     fn ban_team_slots(&self) -> bool {
-        self.0.ban_team_slots.load(Ordering::Relaxed)
+        self.0.ban_team_slots.load(Ordering::Relaxed) || self.server_verified()
     }
     fn ban_team_bypass_geo(&self) -> bool {
-        self.0.ban_team_bypass_geo.load(Ordering::Relaxed)
+        self.0.ban_team_bypass_geo.load(Ordering::Relaxed) || self.server_verified()
     }
     fn log(&self, msg: &str) {
         tracing::info!("{msg}");
@@ -152,6 +153,15 @@ impl PreauthHooks for Hooks {
             self.0.idle.lock().set(true, self.0.active());
         }
     }
+}
+
+#[test]
+fn verified_servers_always_let_the_global_banning_team_in() {
+    let shared = Shared::new(IdleMode::new(false, 0, 0, 1));
+    let hooks = Hooks(shared.clone());
+    assert!(!hooks.ban_team_slots() && !hooks.ban_team_bypass_geo());
+    shared.verified.store(true, Ordering::Relaxed);
+    assert!(hooks.ban_team_slots() && hooks.ban_team_bypass_geo());
 }
 
 #[test]

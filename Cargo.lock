@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "sl-auth"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -1857,14 +1857,14 @@ dependencies = [
 
 [[package]]
 name = "sl-config"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "sl-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sl-mirror",
  "sl-netlib",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "sl-game"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "aes-gcm",
  "allocation-counter",
@@ -1906,11 +1906,11 @@ dependencies = [
 
 [[package]]
 name = "sl-mirror"
-version = "1.2.0"
+version = "1.2.1"
 
 [[package]]
 name = "sl-netlib"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "rand 0.8.8",
  "socket2 0.5.10",
@@ -1922,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "sl-overseer"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "windows-sys 0.59.0",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "sl-physics"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "physx-sys",
  "rapier3d",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "sl-server"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

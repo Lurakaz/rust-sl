@@ -139,14 +139,15 @@ impl World {
         Ok(format!("Players have been redirected to port {port}. Server will shutdown in a couple of seconds."))
     }
 
-    /// BuildInfoCommand.BuildInfoString of a public beta build.
+    /// BuildInfoCommand.BuildInfoString of a public beta build. The server
+    /// guidelines call any change to the stock server a modification.
     fn build_info(&self) -> String {
         format!(
             "Build info:\nGame version: {}\nPreauth version: 15.0.0\nBackward compatibility: False\n\
              Build timestamp: {BUILD_TIMESTAMP}\nBuild type: PublicBeta\nHoliday type: None\n\
              Always accept release builds: False\nBuild GUID: {BUILD_GUID}\nUnity version: {UNITY_VERSION}\n\n\
              Private beta: False\nPublic beta: True\nRelease candidate: False\nStreaming allowed: True\n\
-             Headless: True\nModded: False",
+             Headless: True\nModded: True",
             crate::wire::VERSION
         )
     }

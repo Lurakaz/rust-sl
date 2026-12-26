@@ -1,5 +1,9 @@
 # Mirror networking data
 
+Extracted from SCP: Secret Laboratory by Northwood Studios and converted to other formats. The
+terms of the game apply to these files, not the license of rust-sl. See
+[License](../README.md#license).
+
 Snapshot of the SCP: Secret Laboratory 15.0.0 dedicated server (Unity 6000.4.11f1).
 These are serialized values before server configuration and runtime registration.
 

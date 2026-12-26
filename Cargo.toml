@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2021"
-version = "1.2.0"
+version = "1.2.1"
 license = "CC-BY-NC-SA-4.0"
 
 [workspace.dependencies]
