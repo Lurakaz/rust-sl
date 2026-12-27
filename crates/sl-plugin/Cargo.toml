@@ -3,7 +3,7 @@ name = "sl-plugin"
 version.workspace = true
 edition.workspace = true
 license = "0BSD"
-description = "Write native plugins for rust-sl, the SCP: Secret Laboratory server in Rust"
+description = "Patina, the plugin API of rust-sl, the SCP: Secret Laboratory server in Rust"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

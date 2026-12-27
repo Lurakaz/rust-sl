@@ -2356,7 +2356,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "sl-auth"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -2376,14 +2376,14 @@ dependencies = [
 
 [[package]]
 name = "sl-config"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "sl-core"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "sl-mirror",
  "sl-netlib",
@@ -2393,7 +2393,7 @@ dependencies = [
 
 [[package]]
 name = "sl-csharp"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "postcard",
  "proc-macro2",
@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "sl-game"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "aes-gcm",
  "allocation-counter",
@@ -2441,11 +2441,11 @@ dependencies = [
 
 [[package]]
 name = "sl-mirror"
-version = "1.5.0"
+version = "1.6.0"
 
 [[package]]
 name = "sl-netlib"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "rand 0.8.8",
  "socket2 0.5.10",
@@ -2457,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "sl-overseer"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "chrono",
  "windows-sys 0.59.0",
@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "sl-physics"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "physx-sys",
  "rapier3d",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "sl-plugin"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "postcard",
  "serde",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "sl-plugins"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "libloading",
  "postcard",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "sl-server"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

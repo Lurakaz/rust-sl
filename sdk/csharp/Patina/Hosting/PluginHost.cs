@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace RustSL.Hosting;
+namespace Patina.Hosting;
 
 /// <summary>Makes a call to the server. The answer is good until the next one.</summary>
 internal delegate ReadOnlySpan<byte> ServerCall(uint id, ReadOnlySpan<byte> args);

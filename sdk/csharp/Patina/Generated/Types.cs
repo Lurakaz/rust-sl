@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>A role a player can have.</summary>
 public enum RoleTypeId
@@ -823,20 +823,20 @@ public abstract partial record ToyKind
     internal abstract void Write(Writer w);
     internal static ToyKind Read(ref Reader r) => r.UInt() switch
     {
-        1 => new Light(RustSL.Light.Read(ref r)),
+        1 => new Light(Patina.Light.Read(ref r)),
         2 => new Text(r.Text(), r.Vector2()),
-        3 => new Interactable((RustSL.ColliderShape)r.UInt(), r.Float(), r.Bool()),
+        3 => new Interactable((Patina.ColliderShape)r.UInt(), r.Float(), r.Bool()),
         4 => new Speaker((int)r.Byte(), r.Bool(), r.Float(), r.Float(), r.Float()),
         5 => new Capybara(r.Bool()),
-        6 => new Target((RustSL.TargetModel)r.UInt(), r.Bool()),
-        7 => new Camera((RustSL.CameraModel)r.UInt(), r.Text()),
-        _ => new Primitive((RustSL.PrimitiveShape)r.UInt(), r.Color(), (RustSL.PrimitiveFlags)r.Byte()),
+        6 => new Target((Patina.TargetModel)r.UInt(), r.Bool()),
+        7 => new Camera((Patina.CameraModel)r.UInt(), r.Text()),
+        _ => new Primitive((Patina.PrimitiveShape)r.UInt(), r.Color(), (Patina.PrimitiveFlags)r.Byte()),
     };
-    public sealed record Primitive(RustSL.PrimitiveShape Shape, RustSL.Color Color, RustSL.PrimitiveFlags Flags) : ToyKind
+    public sealed record Primitive(Patina.PrimitiveShape Shape, Patina.Color Color, Patina.PrimitiveFlags Flags) : ToyKind
     {
         internal override void Write(Writer w) { w.UInt(0); w.UInt((uint)Shape); w.Color(Color); w.Byte((byte)Flags); }
     }
-    public sealed record Light(RustSL.Light Value) : ToyKind
+    public sealed record Light(Patina.Light Value) : ToyKind
     {
         internal override void Write(Writer w) { w.UInt(1); Value.Write(w); }
     }
@@ -846,7 +846,7 @@ public abstract partial record ToyKind
         internal override void Write(Writer w) { w.UInt(2); w.Text(Value); w.Vector2(Size); }
     }
     /// <summary>An invisible object players can use with E, for <c>Seconds</c> if it is not 0. See <c>PlayerInteractedToy</c>.</summary>
-    public sealed record Interactable(RustSL.ColliderShape Shape, float Seconds, bool Locked) : ToyKind
+    public sealed record Interactable(Patina.ColliderShape Shape, float Seconds, bool Locked) : ToyKind
     {
         internal override void Write(Writer w) { w.UInt(3); w.UInt((uint)Shape); w.Float(Seconds); w.Bool(Locked); }
     }
@@ -860,12 +860,12 @@ public abstract partial record ToyKind
         internal override void Write(Writer w) { w.UInt(5); w.Bool(Collisions); }
     }
     /// <summary>A shooting target. Everybody sees the results of a <c>Shared</c> one.</summary>
-    public sealed record Target(RustSL.TargetModel Model, bool Shared) : ToyKind
+    public sealed record Target(Patina.TargetModel Model, bool Shared) : ToyKind
     {
         internal override void Write(Writer w) { w.UInt(6); w.UInt((uint)Model); w.Bool(Shared); }
     }
     /// <summary>A camera for SCP-079.</summary>
-    public sealed record Camera(RustSL.CameraModel Model, string Label) : ToyKind
+    public sealed record Camera(Patina.CameraModel Model, string Label) : ToyKind
     {
         internal override void Write(Writer w) { w.UInt(7); w.UInt((uint)Model); w.Text(Label); }
     }
@@ -878,13 +878,13 @@ public abstract partial record Target
     internal abstract void Write(Writer w);
     internal static Target Read(ref Reader r) => r.UInt() switch
     {
-        1 => new Player(new RustSL.Player(r.UInt())),
-        2 => new Pickup(new RustSL.Pickup(r.UInt())),
-        3 => new Window(new RustSL.Window(r.UInt())),
-        4 => new Door(new RustSL.Door(r.UInt())),
-        5 => new DoorButton(new RustSL.Door(r.UInt())),
-        6 => new ElevatorPanel(new RustSL.Elevator(r.UInt())),
-        7 => new Locker(new RustSL.Locker(r.UInt()), (int)r.UInt(), r.Bool()),
+        1 => new Player(new Patina.Player(r.UInt())),
+        2 => new Pickup(new Patina.Pickup(r.UInt())),
+        3 => new Window(new Patina.Window(r.UInt())),
+        4 => new Door(new Patina.Door(r.UInt())),
+        5 => new DoorButton(new Patina.Door(r.UInt())),
+        6 => new ElevatorPanel(new Patina.Elevator(r.UInt())),
+        7 => new Locker(new Patina.Locker(r.UInt()), (int)r.UInt(), r.Bool()),
         8 => new WarheadStart(),
         9 => new WarheadStop(),
         _ => new Scenery(),
@@ -894,35 +894,35 @@ public abstract partial record Target
     {
         internal override void Write(Writer w) { w.UInt(0); }
     }
-    public sealed record Player(RustSL.Player Value) : Target
+    public sealed record Player(Patina.Player Value) : Target
     {
         internal override void Write(Writer w) { w.UInt(1); w.UInt(Value.Id); }
     }
-    public sealed record Pickup(RustSL.Pickup Value) : Target
+    public sealed record Pickup(Patina.Pickup Value) : Target
     {
         internal override void Write(Writer w) { w.UInt(2); w.UInt(Value.Id); }
     }
-    public sealed record Window(RustSL.Window Value) : Target
+    public sealed record Window(Patina.Window Value) : Target
     {
         internal override void Write(Writer w) { w.UInt(3); w.UInt(Value.Id); }
     }
     /// <summary>The door itself or its frame.</summary>
-    public sealed record Door(RustSL.Door Value) : Target
+    public sealed record Door(Patina.Door Value) : Target
     {
         internal override void Write(Writer w) { w.UInt(4); w.UInt(Value.Id); }
     }
     /// <summary>A button or card reader of a door.</summary>
-    public sealed record DoorButton(RustSL.Door Value) : Target
+    public sealed record DoorButton(Patina.Door Value) : Target
     {
         internal override void Write(Writer w) { w.UInt(5); w.UInt(Value.Id); }
     }
     /// <summary>A panel in front of a lift or inside it.</summary>
-    public sealed record ElevatorPanel(RustSL.Elevator Value) : Target
+    public sealed record ElevatorPanel(Patina.Elevator Value) : Target
     {
         internal override void Write(Writer w) { w.UInt(6); w.UInt(Value.Id); }
     }
     /// <summary>What opens a chamber of a locker: its door or, on pedestals, also the <c>Keypad</c>.</summary>
-    public sealed record Locker(RustSL.Locker Value, int Chamber, bool Keypad) : Target
+    public sealed record Locker(Patina.Locker Value, int Chamber, bool Keypad) : Target
     {
         internal override void Write(Writer w) { w.UInt(7); w.UInt(Value.Id); w.UInt((uint)Chamber); w.Bool(Keypad); }
     }

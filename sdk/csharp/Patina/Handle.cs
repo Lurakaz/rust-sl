@@ -1,4 +1,4 @@
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Something of the game: a player, a door, an item...</summary>
 /// <remarks>Handles are small and can be stored. They belong to the current round. One whose object is gone answers with

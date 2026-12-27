@@ -1,11 +1,15 @@
 # Plugins in C#
 
 > [!NOTE]
-> This is new in 1.5.0 and experimental: names can still change. Plugins in Rust stay as they are.
+> This is experimental: names can still change. Plugins in Rust stay as they are.
+>
+> In 1.5.0 the package was called `RustSL.Plugin`. To update such a plugin, change the first line of
+> its `.csproj` to `<Project Sdk="Patina/1.6.0">`. Plugins compiled for 1.5.0 still load.
 
-A plugin in C# is compiled to WebAssembly, and the server compiles that to machine code when it
-loads it. So one `.wasm` file runs on Windows and Linux, the server needs no .NET, and a plugin
-that crashes or hangs is stopped without taking the server with it.
+A plugin in C# uses Patina, the plugin API of rust-sl. It is compiled to WebAssembly, and the
+server compiles that to machine code when it loads it. So one `.wasm` file runs on Windows and
+Linux, the server needs no .NET, and a plugin that crashes or hangs is stopped without taking the
+server with it.
 
 It is not a way to load LabAPI or EXILED plugins. They use Unity and the code of the official
 server, which are not there. The API is another one, but [a similar one](#coming-from-exiled-or-labapi).
@@ -22,7 +26,7 @@ and unpack it. It is a small plugin that works already:
 
 ```xml
 <!-- MyPlugin.csproj -->
-<Project Sdk="RustSL.Plugin/1.5.0">
+<Project Sdk="Patina/1.6.0">
   <PropertyGroup>
     <Version>1.0.0</Version>
     <Authors>You</Authors>
@@ -61,6 +65,10 @@ public class MyPlugin : Plugin<Config>
 `dotnet build` leaves `bin/MyPlugin.wasm`. Copy it to `plugins/global` or `plugins/<port>` and
 start the server, or use `plugins reload`. The first build downloads the compiler, about 600 MB on
 Windows and 200 MB on Linux. After that a build takes some seconds.
+
+Patina is also on [nuget.org](https://www.nuget.org/packages/Patina). To start without the zip, make
+the two files yourself, and to update a plugin, change the version in the first line of its
+`.csproj`.
 
 [`sdk/csharp/Example`](../sdk/csharp/Example/Example.cs) is a longer one, with a command, a timer, a
 menu and kill streaks. An editor like Visual Studio, Rider or VS Code shows what every event and

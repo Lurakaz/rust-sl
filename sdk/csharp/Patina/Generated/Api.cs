@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Somebody on the server: a player, a dummy or the server itself.</summary>
 public sealed partial class Player : Handle

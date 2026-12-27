@@ -6,48 +6,48 @@
     <PluginDescription>$([System.String]::Copy('$(Description)').Replace('%0D', '').Replace('%0A', ' ').Trim())</PluginDescription>
     <Authors Condition="'$(Authors)' == ''"> </Authors>
     <NativeLib>Shared</NativeLib>
-    <RustSLFiles Condition="'$(RustSLFiles)' == ''">$(MSBuildThisFileDirectory)../</RustSLFiles>
+    <PatinaFiles Condition="'$(PatinaFiles)' == ''">$(MSBuildThisFileDirectory)../</PatinaFiles>
     <WasiSdkVersion>29.0</WasiSdkVersion>
     <WasiSdkFolder Condition="'$(WasiSdkFolder)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/.rustsl/wasi-sdk-$(WasiSdkVersion)</WasiSdkFolder>
   </PropertyGroup>
   <ItemGroup>
     <CompilerVisibleProperty Include="PluginName;Version;Authors;PluginDescription" />
-    <WasmComponentTypeWit Include="$(RustSLFiles)plugin.wit" />
+    <WasmComponentTypeWit Include="$(PatinaFiles)plugin.wit" />
   </ItemGroup>
-  <ItemGroup Condition="'$(RustSLReference)' != 'false'">
-    <Reference Include="$(RustSLFiles)lib/net10.0/RustSL.dll" />
-    <Analyzer Include="$(RustSLFiles)analyzers/dotnet/cs/RustSL.Generator.dll" />
+  <ItemGroup Condition="'$(PatinaReference)' != 'false'">
+    <Reference Include="$(PatinaFiles)lib/net10.0/Patina.dll" />
+    <Analyzer Include="$(PatinaFiles)analyzers/dotnet/cs/Patina.Generator.dll" />
   </ItemGroup>
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
   <!-- Clang links the plugin. It comes with the WASI SDK, which is downloaded once. -->
-  <Target Name="RustSLGetWasiSdk" BeforeTargets="_InitializeWasiSdk">
-    <Error Condition="'$(RustSLHost)' == ''" Text="Plugins can be compiled on Windows and Linux with an x64 processor." />
+  <Target Name="PatinaGetWasiSdk" BeforeTargets="_InitializeWasiSdk">
+    <Error Condition="'$(PatinaHost)' == ''" Text="Plugins can be compiled on Windows and Linux with an x64 processor." />
     <!-- Clang would only fail with -1073741515. -->
-    <Error Condition="'$(RustSLHost)' == 'win-x64' and (!Exists('$(SystemRoot)\System32\msvcp140.dll') or !Exists('$(SystemRoot)\System32\vcruntime140_1.dll'))" Text="The compiler needs the Microsoft Visual C++ Redistributable, which is not installed here. Get it from https://aka.ms/vc14/vc_redist.x64.exe and build again." />
+    <Error Condition="'$(PatinaHost)' == 'win-x64' and (!Exists('$(SystemRoot)\System32\msvcp140.dll') or !Exists('$(SystemRoot)\System32\vcruntime140_1.dll'))" Text="The compiler needs the Microsoft Visual C++ Redistributable, which is not installed here. Get it from https://aka.ms/vc14/vc_redist.x64.exe and build again." />
     <PropertyGroup>
       <WASI_SDK_PATH>$(WasiSdkFolder)</WASI_SDK_PATH>
-      <_WasiSdkHost>$(RustSLHost.Replace('win-x64', 'x86_64-windows').Replace('linux-x64', 'x86_64-linux'))</_WasiSdkHost>
+      <_WasiSdkHost>$(PatinaHost.Replace('win-x64', 'x86_64-windows').Replace('linux-x64', 'x86_64-linux'))</_WasiSdkHost>
       <_WasiSdkUrl>https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-29/wasi-sdk-$(WasiSdkVersion)-$(_WasiSdkHost).tar.gz</_WasiSdkUrl>
       <_WasiSdkNew>$(WasiSdkFolder).$([System.Guid]::NewGuid())</_WasiSdkNew>
       <!-- Three quarters of it are copies of Clang and parts for other kinds of WebAssembly. -->
       <_WasiSdkParts>--exclude "*/bin/wasm32-*" --exclude "*/bin/llvm-*" --exclude "*/bin/clang-cl*" --exclude "*/bin/clang-cpp*" --exclude "*/bin/clang-tidy*" --exclude "*/bin/clang-format*" --exclude "*wasip1*" --exclude "*-threads*" --exclude "*/wasm32-wasi/*"</_WasiSdkParts>
       <_Tar>tar</_Tar>
-      <_Tar Condition="'$(RustSLHost)' == 'win-x64'">$(SystemRoot)\System32\tar.exe</_Tar>
+      <_Tar Condition="'$(PatinaHost)' == 'win-x64'">$(SystemRoot)\System32\tar.exe</_Tar>
     </PropertyGroup>
     <Message Importance="high" Text="Downloading the WASI SDK. This only happens once." Condition="!Exists('$(WasiSdkFolder)')" />
     <DownloadFile SourceUrl="$(_WasiSdkUrl)" DestinationFolder="$(_WasiSdkNew)" DestinationFileName="sdk.tar.gz" Retries="3" Condition="!Exists('$(WasiSdkFolder)')" />
     <Exec Command="&quot;$(_Tar)&quot; -xf sdk.tar.gz --strip-components=1 $(_WasiSdkParts)" WorkingDirectory="$(_WasiSdkNew)" Condition="!Exists('$(WasiSdkFolder)')" />
     <Delete Files="$(_WasiSdkNew)/sdk.tar.gz" Condition="Exists('$(_WasiSdkNew)')" />
     <!-- Not before it is complete. -->
-    <Exec Command="mv &quot;$(_WasiSdkNew)&quot; &quot;$(WasiSdkFolder)&quot;" Condition="Exists('$(_WasiSdkNew)') and '$(RustSLHost)' == 'linux-x64'" />
-    <Exec Command="move &quot;$(_WasiSdkNew.Replace('/', '\'))&quot; &quot;$(WasiSdkFolder.Replace('/', '\'))&quot;" Condition="Exists('$(_WasiSdkNew)') and '$(RustSLHost)' == 'win-x64'" />
+    <Exec Command="mv &quot;$(_WasiSdkNew)&quot; &quot;$(WasiSdkFolder)&quot;" Condition="Exists('$(_WasiSdkNew)') and '$(PatinaHost)' == 'linux-x64'" />
+    <Exec Command="move &quot;$(_WasiSdkNew.Replace('/', '\'))&quot; &quot;$(WasiSdkFolder.Replace('/', '\'))&quot;" Condition="Exists('$(_WasiSdkNew)') and '$(PatinaHost)' == 'win-x64'" />
   </Target>
 
   <!-- `dotnet build` ends with the file for the plugins folder. -->
-  <Target Name="RustSLPublish" AfterTargets="Build" DependsOnTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true'" />
-  <Target Name="RustSLPlugin" AfterTargets="Publish">
+  <Target Name="PatinaPublish" AfterTargets="Build" DependsOnTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true'" />
+  <Target Name="PatinaPlugin" AfterTargets="Publish">
     <Copy SourceFiles="$(NativeBinary)" DestinationFiles="$(MSBuildProjectDirectory)/bin/$(AssemblyName).wasm" />
     <Message Importance="high" Text="The plugin is $(MSBuildProjectDirectory)/bin/$(AssemblyName).wasm" />
   </Target>

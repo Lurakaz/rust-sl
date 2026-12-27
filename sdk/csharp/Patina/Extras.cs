@@ -1,7 +1,7 @@
 // What the generated classes can do on top of the calls of the server.
 using System.Numerics;
 
-namespace RustSL;
+namespace Patina;
 
 public sealed partial class Player
 {
@@ -32,7 +32,7 @@ public sealed partial class Player
     public bool HasItem(ItemType kind) => Items.Exists(i => i.Kind == kind);
     public float DistanceTo(Vector3 position) => Vector3.Distance(Position, position);
     /// <summary>Turns the player towards a point.</summary>
-    public void LookAt(Vector3 point) => Look = RustSL.Look.At(EyePosition, point);
+    public void LookAt(Vector3 point) => Look = Patina.Look.At(EyePosition, point);
     /// <summary>Adds a player controlled by the server.</summary>
     public static Player SpawnDummy(string name)
     {

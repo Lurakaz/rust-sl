@@ -5,13 +5,13 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace RustSL.Generator;
+namespace Patina.Generator;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ThreadAnalyzer : DiagnosticAnalyzer
 {
-    private static readonly DiagnosticDescriptor rule = new("RSL006", "Does not work in plugins",
-        "{0} does not work in a plugin: use {1}", "RustSL", DiagnosticSeverity.Error, true);
+    private static readonly DiagnosticDescriptor rule = new("PAT006", "Does not work in plugins",
+        "{0} does not work in a plugin: use {1}", "Patina", DiagnosticSeverity.Error, true);
     private const string Later = "Timers", Web = "Http";
     /// <summary>Types, or methods of types.</summary>
     private static readonly (string Type, string? Method, string Instead)[] broken =

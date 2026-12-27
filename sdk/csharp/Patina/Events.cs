@@ -1,4 +1,4 @@
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Something that happened or is about to happen.</summary>
 public abstract class Event

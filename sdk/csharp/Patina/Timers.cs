@@ -1,4 +1,4 @@
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Runs something later, or again and again.</summary>
 public static class Timers

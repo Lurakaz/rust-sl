@@ -12,7 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <CompilerVisibleProperty Include="PluginName;Version;Authors;PluginDescription" />
-    <ProjectReference Include="../RustSL/RustSL.csproj" />
+    <ProjectReference Include="../Patina/Patina.csproj" />
     <ProjectReference Include="../Generator/Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

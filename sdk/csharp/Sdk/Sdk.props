@@ -1,5 +1,5 @@
 <Project>
-  <!-- What a project of a plugin starts with: <Project Sdk="RustSL.Plugin/1.5.0" /> -->
+  <!-- What a project of a plugin starts with: <Project Sdk="Patina/1.6.0" /> -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <!-- .NET would ask for a workload that plugins do not need. -->
@@ -20,15 +20,15 @@
   <PropertyGroup>
     <!-- The compiler to WebAssembly is not on nuget.org yet. -->
     <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet-experimental/nuget/v3/index.json</RestoreAdditionalProjectSources>
-    <RustSLCompilerVersion>10.0.0-rc.1.26306.1</RustSLCompilerVersion>
-    <RustSLHost Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</RustSLHost>
-    <RustSLHost Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux-x64</RustSLHost>
+    <PatinaCompilerVersion>10.0.0-rc.1.26306.1</PatinaCompilerVersion>
+    <PatinaHost Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</PatinaHost>
+    <PatinaHost Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux-x64</PatinaHost>
   </PropertyGroup>
   <ItemGroup>
-    <Using Include="RustSL" />
+    <Using Include="Patina" />
     <Using Include="System.Numerics" />
     <Using Include="System.ComponentModel" />
-    <PackageReference Include="Microsoft.DotNet.ILCompiler.LLVM" Version="$(RustSLCompilerVersion)" IsImplicitlyDefined="true" />
-    <PackageReference Include="runtime.$(RustSLHost).Microsoft.DotNet.ILCompiler.LLVM" Version="$(RustSLCompilerVersion)" IsImplicitlyDefined="true" Condition="'$(RustSLHost)' != ''" />
+    <PackageReference Include="Microsoft.DotNet.ILCompiler.LLVM" Version="$(PatinaCompilerVersion)" IsImplicitlyDefined="true" />
+    <PackageReference Include="runtime.$(PatinaHost).Microsoft.DotNet.ILCompiler.LLVM" Version="$(PatinaCompilerVersion)" IsImplicitlyDefined="true" Condition="'$(PatinaHost)' != ''" />
   </ItemGroup>
 </Project>

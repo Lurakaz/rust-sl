@@ -1,6 +1,6 @@
 //! Writes the C# side of the plugin API from the declarations of `sl-plugin`, so that both can
 //! only change together. What is not data, like timers and commands, is written by hand next to
-//! the generated files in `sdk/csharp/RustSL`.
+//! the generated files in `sdk/csharp/Patina`.
 pub mod model;
 
 use model::*;
@@ -75,7 +75,7 @@ impl Writer {
         match name {
             "Vec3" => "Vector3".into(),
             "Quat" => "Quaternion".into(),
-            name if self.qualified => format!("RustSL.{name}"),
+            name if self.qualified => format!("Patina.{name}"),
             name => name.into(),
         }
     }
@@ -132,7 +132,7 @@ impl Writer {
                     Kind::Enum(first) => format!("({cs})((int)r.UInt() + {first})").replace("+ -", "- "),
                     Kind::Flags(ty) => format!("({cs}){}", self.read(ty).replace("(int)", "")),
                     Kind::Object => format!("{cs}.Read(ref r)"),
-                    Kind::Math => format!("r.{}()", self.named(name).trim_start_matches("RustSL.")),
+                    Kind::Math => format!("r.{}()", self.named(name).trim_start_matches("Patina.")),
                 }
             }
         }
@@ -174,7 +174,7 @@ impl Writer {
                 Kind::Flags(Ty::U8) => format!("w.Byte((byte){e});"),
                 Kind::Flags(_) => format!("w.UInt((uint){e});"),
                 Kind::Object => format!("{e}.Write(w);"),
-                Kind::Math => format!("w.{}({e});", self.named(name).trim_start_matches("RustSL.")),
+                Kind::Math => format!("w.{}({e});", self.named(name).trim_start_matches("Patina.")),
             },
         }
     }
@@ -469,7 +469,7 @@ pub fn files() -> Vec<(&'static str, String)> {
     let defaults = defaults.map(|e| (e.name.clone(), e.variants[e.default].name.clone())).collect();
     let mut w = Writer { kinds: model.kinds(), defaults, paths, qualified: false, out: String::new() };
 
-    w.out += "namespace RustSL;\n\n";
+    w.out += "namespace Patina;\n\n";
     for e in &model.enums {
         if e.is_union() { w.union(e) } else { w.enumeration(e) }
     }
@@ -477,12 +477,12 @@ pub fn files() -> Vec<(&'static str, String)> {
     model.structs.iter().for_each(|s| w.structure(s));
     let types = w.take();
 
-    w.out += "namespace RustSL;\n\n";
+    w.out += "namespace Patina;\n\n";
     model.handles.iter().for_each(|g| w.group(g, true));
     model.modules.iter().for_each(|g| w.group(g, false));
     let api = w.take();
 
-    w.out += "namespace RustSL;\n\n";
+    w.out += "namespace Patina;\n\n";
     w.out += "/// <summary>Everything that happens in the game. Subscribe with <c>+=</c> in <c>OnEnable</c>.</summary>\n";
     w.out += "/// <remarks>Most things have two events. The one ending in <c>ing</c> comes before: <c>Cancel</c> keeps it from\n";
     w.out += "/// happening, and the properties that can be set change it. The other one comes after it really happened.</remarks>\n";
@@ -490,23 +490,23 @@ pub fn files() -> Vec<(&'static str, String)> {
     for e in &model.events {
         let names: HashMap<_, _> = e.fields.iter().map(|f| (f.name.clone(), pascal(&f.name))).collect();
         w.docs("    ", &e.docs, &|n| names.get(n).cloned());
-        let _ = writeln!(w.out, "    public static event Action<RustSL.{0}> {0} {{ add => On(value); remove => Off(value); }}", e.name);
+        let _ = writeln!(w.out, "    public static event Action<Patina.{0}> {0} {{ add => On(value); remove => Off(value); }}", e.name);
     }
     w.out += "}\n\n";
     model.events.iter().for_each(|e| w.event(e));
     let events = w.take();
 
     vec![
-        ("RustSL/Generated/Types.cs", types),
-        ("RustSL/Generated/Api.cs", api),
-        ("RustSL/Generated/Events.cs", events),
+        ("Patina/Generated/Types.cs", types),
+        ("Patina/Generated/Api.cs", api),
+        ("Patina/Generated/Events.cs", events),
         ("Tests/Generated.cs", checks(&model, &mut w)),
     ]
 }
 
 /// Code that makes every call with given arguments, and reads and writes every event.
 fn checks(model: &Model, w: &mut Writer) -> String {
-    w.out += "using RustSL;\n\nstatic class Generated\n{\n";
+    w.out += "using Patina;\n\nstatic class Generated\n{\n";
     w.out += "    public static bool Event(uint id, ref Reader r, Writer w)\n    {\n        switch (id)\n        {\n";
     for e in &model.events {
         let _ = writeln!(w.out, "            case 0x{:08x}: Program.Copy<{}>(ref r, w); return true;", e.id, e.name);
@@ -633,11 +633,11 @@ fn the_sdk_has_the_version_of_the_server() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let version = env!("CARGO_PKG_VERSION");
     for (path, text) in [
-        ("sdk/csharp/Sdk/RustSL.Plugin.csproj", format!("<Version>{version}</Version>")),
-        ("sdk/csharp/Sdk/README.md", format!("RustSL.Plugin/{version}")),
-        ("sdk/csharp/Example/Example.csproj", format!("RustSL.Plugin/{version}")),
-        ("sdk/csharp/Template/MyPlugin.csproj", format!("RustSL.Plugin/{version}")),
-        ("docs/PLUGINS-CSHARP.md", format!("RustSL.Plugin/{version}")),
+        ("sdk/csharp/Sdk/Patina.Sdk.csproj", format!("<Version>{version}</Version>")),
+        ("sdk/csharp/Sdk/README.md", format!("Patina/{version}")),
+        ("sdk/csharp/Example/Example.csproj", format!("Patina/{version}")),
+        ("sdk/csharp/Template/MyPlugin.csproj", format!("Patina/{version}")),
+        ("docs/PLUGINS-CSHARP.md", format!("Patina/{version}")),
         ("assets/badges/release.svg", format!("release: v{version}")),
     ] {
         assert!(std::fs::read_to_string(root.join(path)).unwrap().contains(&text), "{path} has another version");

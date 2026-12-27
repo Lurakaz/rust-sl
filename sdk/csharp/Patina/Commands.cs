@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Describes a command. It works in the Remote Admin panel and in the server console unless told otherwise.</summary>
 public sealed class Command(string name)
@@ -66,7 +66,7 @@ public sealed class CommandCall
     public List<Player> Players(int index)
     {
         var text = Need(index, "player");
-        var found = Player is not null && text.Equals("me", StringComparison.OrdinalIgnoreCase) ? [Player] : RustSL.Player.Select(text);
+        var found = Player is not null && text.Equals("me", StringComparison.OrdinalIgnoreCase) ? [Player] : Patina.Player.Select(text);
         return found.Count > 0 ? found : throw new CommandException($"No player found: {text}");
     }
     /// <summary>The name of the sender, or <c>SERVER CONSOLE</c>.</summary>

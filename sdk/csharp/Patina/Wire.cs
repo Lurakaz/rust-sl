@@ -2,9 +2,9 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
-using RustSL.Hosting;
+using Patina.Hosting;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Reads what the server wrote. The end reads as zeros, like the server's own plugins do it.</summary>
 internal ref struct Reader(ReadOnlySpan<byte> data)

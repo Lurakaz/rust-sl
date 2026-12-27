@@ -1,6 +1,7 @@
 # Plugins
 
-rust-sl loads two kinds of plugins:
+**Patina** is the plugin API of rust-sl. The name is that of the layer that forms on metal and
+protects it. It makes two kinds of plugins:
 
 - **In Rust.** A native library (`.dll` on Windows, `.so` on Linux) that runs inside the server and
   costs about as much as the same code in the server would. This page tells how to write one.

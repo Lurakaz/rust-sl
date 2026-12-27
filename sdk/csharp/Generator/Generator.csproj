@@ -2,8 +2,8 @@
   <PropertyGroup>
     <!-- What compilers and editors can load. -->
     <TargetFramework>netstandard2.0</TargetFramework>
-    <AssemblyName>RustSL.Generator</AssemblyName>
-    <RootNamespace>RustSL.Generator</RootNamespace>
+    <AssemblyName>Patina.Generator</AssemblyName>
+    <RootNamespace>Patina.Generator</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <IsRoslynComponent>true</IsRoslynComponent>

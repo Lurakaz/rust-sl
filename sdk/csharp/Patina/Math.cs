@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Where a player looks, in degrees.</summary>
 /// <param name="Yaw">The turn around the vertical axis, from 0 to 360.</param>

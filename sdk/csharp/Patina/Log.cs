@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Lines for the console and the log of the server, with the name of the plugin before them.</summary>
 public static class Log

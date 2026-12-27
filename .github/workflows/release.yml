@@ -129,3 +129,31 @@ jobs:
             sl-server-*.zip
             sl-server-*.tar.gz
             csharp-plugin.zip
+
+  nuget:
+    name: Publish Patina on nuget.org
+    needs: release
+    runs-on: ubuntu-latest
+    # nuget.org trusts this workflow, so there is no key to keep.
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: csharp-plugin
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: trypr0x
+
+      - name: Publish
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          unzip csharp-plugin.zip
+          dotnet nuget push "csharp-plugin/packages/Patina.*.nupkg" --api-key "$KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate

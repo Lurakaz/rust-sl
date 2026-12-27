@@ -1,8 +1,8 @@
 // Runs a plugin the way the server does it, with a server that only answers what the test tells it to.
 using System.ComponentModel;
 using System.Numerics;
-using RustSL;
-using RustSL.Hosting;
+using Patina;
+using Patina.Hosting;
 
 /// <summary>Has every type settings can be of.</summary>
 public class TestConfig

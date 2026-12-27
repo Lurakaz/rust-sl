@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Everything that happens in the game. Subscribe with <c>+=</c> in <c>OnEnable</c>.</summary>
 /// <remarks>Most things have two events. The one ending in <c>ing</c> comes before: <c>Cancel</c> keeps it from
@@ -12,393 +12,393 @@ namespace RustSL;
 public static partial class Events
 {
     /// <summary>Every frame, with the seconds since the last one. A <c>timer</c> is cheaper for anything that can wait.</summary>
-    public static event Action<RustSL.ServerTick> ServerTick { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ServerTick> ServerTick { add => On(value); remove => Off(value); }
     /// <summary>The facility is there and players can join.</summary>
-    public static event Action<RustSL.WaitingForPlayers> WaitingForPlayers { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WaitingForPlayers> WaitingForPlayers { add => On(value); remove => Off(value); }
     /// <summary>Cancelling makes everybody wait for the whole lobby time again.</summary>
-    public static event Action<RustSL.RoundStarting> RoundStarting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.RoundStarted> RoundStarted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoundStarting> RoundStarting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoundStarted> RoundStarted { add => On(value); remove => Off(value); }
     /// <summary>The server looks whether the round is over, every few seconds. Change <c>CanEnd</c>.</summary>
-    public static event Action<RustSL.RoundEndCheck> RoundEndCheck { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoundEndCheck> RoundEndCheck { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Leading</c>, the team that wins.</summary>
-    public static event Action<RustSL.RoundEnding> RoundEnding { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.RoundEnded> RoundEnded { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoundEnding> RoundEnding { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoundEnded> RoundEnded { add => On(value); remove => Off(value); }
     /// <summary>The round is over and everybody reconnects. Handles of this round stop working.</summary>
-    public static event Action<RustSL.RoundRestarted> RoundRestarted { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.ServerShutdown> ServerShutdown { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoundRestarted> RoundRestarted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ServerShutdown> ServerShutdown { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Seed</c>. Cancelling keeps the random one.</summary>
-    public static event Action<RustSL.MapGenerating> MapGenerating { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.MapGenerated> MapGenerated { add => On(value); remove => Off(value); }
+    public static event Action<Patina.MapGenerating> MapGenerating { add => On(value); remove => Off(value); }
+    public static event Action<Patina.MapGenerated> MapGenerated { add => On(value); remove => Off(value); }
     /// <summary>Somebody uses a command, of the game or of a plugin. Change <c>Name</c> and <c>Args</c>.</summary>
-    public static event Action<RustSL.CommandExecuting> CommandExecuting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CommandExecuting> CommandExecuting { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Response</c>, what the sender gets to read.</summary>
-    public static event Action<RustSL.CommandExecuted> CommandExecuted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CommandExecuted> CommandExecuted { add => On(value); remove => Off(value); }
     /// <summary>A ban goes to the list. Change <c>Ban</c>.</summary>
-    public static event Action<RustSL.BanIssuing> BanIssuing { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.BanIssued> BanIssued { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.BanRevoking> BanRevoking { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.BanRevoked> BanRevoked { add => On(value); remove => Off(value); }
+    public static event Action<Patina.BanIssuing> BanIssuing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.BanIssued> BanIssued { add => On(value); remove => Off(value); }
+    public static event Action<Patina.BanRevoking> BanRevoking { add => On(value); remove => Off(value); }
+    public static event Action<Patina.BanRevoked> BanRevoked { add => On(value); remove => Off(value); }
     /// <summary>An admin writes in the admin chat. Change <c>Message</c>.</summary>
-    public static event Action<RustSL.AdminChatSending> AdminChatSending { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.AdminChatSent> AdminChatSent { add => On(value); remove => Off(value); }
+    public static event Action<Patina.AdminChatSending> AdminChatSending { add => On(value); remove => Off(value); }
+    public static event Action<Patina.AdminChatSent> AdminChatSent { add => On(value); remove => Off(value); }
     /// <summary>Another plugin called <c>Server.Publish</c>.</summary>
-    public static event Action<RustSL.PluginMessage> PluginMessage { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PluginMessage> PluginMessage { add => On(value); remove => Off(value); }
     /// <summary>Somebody asks to join and the server is about to let them. Change <c>Reason</c>, the text they get when this is cancelled.</summary>
-    public static event Action<RustSL.PlayerPreAuthenticating> PlayerPreAuthenticating { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerPreAuthenticating> PlayerPreAuthenticating { add => On(value); remove => Off(value); }
     /// <summary>A player is in and their account is checked.</summary>
-    public static event Action<RustSL.PlayerJoined> PlayerJoined { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerJoined> PlayerJoined { add => On(value); remove => Off(value); }
     /// <summary>The player is leaving but still there.</summary>
-    public static event Action<RustSL.PlayerLeft> PlayerLeft { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerLeft> PlayerLeft { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Reason</c>.</summary>
-    public static event Action<RustSL.PlayerKicking> PlayerKicking { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerKicked> PlayerKicked { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerKicking> PlayerKicking { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerKicked> PlayerKicked { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Seconds</c> and <c>Reason</c>.</summary>
-    public static event Action<RustSL.PlayerBanning> PlayerBanning { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerBanned> PlayerBanned { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerMuting> PlayerMuting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerMuted> PlayerMuted { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUnmuting> PlayerUnmuting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUnmuted> PlayerUnmuted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerBanning> PlayerBanning { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerBanned> PlayerBanned { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerMuting> PlayerMuting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerMuted> PlayerMuted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnmuting> PlayerUnmuting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnmuted> PlayerUnmuted { add => On(value); remove => Off(value); }
     /// <summary>A player reports another one to the admins of the server. Change <c>Reason</c>.</summary>
-    public static event Action<RustSL.PlayerReporting> PlayerReporting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerReported> PlayerReported { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReporting> PlayerReporting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReported> PlayerReported { add => On(value); remove => Off(value); }
     /// <summary>A player reports a cheater to the global moderators.</summary>
-    public static event Action<RustSL.CheaterReporting> CheaterReporting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.CheaterReported> CheaterReported { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CheaterReporting> CheaterReporting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CheaterReported> CheaterReported { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Name</c>, the display name.</summary>
-    public static event Action<RustSL.PlayerChangingNickname> PlayerChangingNickname { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedNickname> PlayerChangedNickname { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingNickname> PlayerChangingNickname { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedNickname> PlayerChangedNickname { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Group</c>, the name in the Remote Admin config.</summary>
-    public static event Action<RustSL.PlayerChangingGroup> PlayerChangingGroup { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedGroup> PlayerChangedGroup { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangingBadge> PlayerChangingBadge { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedBadge> PlayerChangedBadge { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingGroup> PlayerChangingGroup { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedGroup> PlayerChangedGroup { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingBadge> PlayerChangingBadge { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedBadge> PlayerChangedBadge { add => On(value); remove => Off(value); }
     /// <summary>A player changed one of the settings of <c>Settings.Define</c>, or sends what they have chosen before.</summary>
-    public static event Action<RustSL.PlayerChangedSetting> PlayerChangedSetting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerGotAchievement> PlayerGotAchievement { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedSetting> PlayerChangedSetting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerGotAchievement> PlayerGotAchievement { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Role</c>, <c>Reason</c> and <c>Flags</c>.</summary>
-    public static event Action<RustSL.PlayerChangingRole> PlayerChangingRole { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedRole> PlayerChangedRole { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingRole> PlayerChangingRole { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedRole> PlayerChangedRole { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Position</c> and <c>Yaw</c>. Cancelling leaves the player where they are.</summary>
-    public static event Action<RustSL.PlayerSpawning> PlayerSpawning { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerSpawned> PlayerSpawned { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerSpawning> PlayerSpawning { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerSpawned> PlayerSpawned { add => On(value); remove => Off(value); }
     /// <summary>A new role brings items and ammo. Change <c>Items</c>, <c>Ammo</c> and <c>Clear</c>, whether the old items go away.</summary>
-    public static event Action<RustSL.PlayerReceivingLoadout> PlayerReceivingLoadout { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerReceivedLoadout> PlayerReceivedLoadout { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReceivingLoadout> PlayerReceivingLoadout { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReceivedLoadout> PlayerReceivedLoadout { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Damage.Amount</c>.</summary>
-    public static event Action<RustSL.PlayerHurting> PlayerHurting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerHurting> PlayerHurting { add => On(value); remove => Off(value); }
     /// <summary><c>Damage.Amount</c> is what was left after armour and effects.</summary>
-    public static event Action<RustSL.PlayerHurt> PlayerHurt { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerHurt> PlayerHurt { add => On(value); remove => Off(value); }
     /// <summary>Cancelling keeps the player alive, with 1 health if nothing is left.</summary>
-    public static event Action<RustSL.PlayerDying> PlayerDying { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDying> PlayerDying { add => On(value); remove => Off(value); }
     /// <summary>The player is a spectator now. <c>Old</c> and <c>Position</c> are from before.</summary>
-    public static event Action<RustSL.PlayerDied> PlayerDied { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.RagdollSpawning> RagdollSpawning { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.RagdollSpawned> RagdollSpawned { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDied> PlayerDied { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RagdollSpawning> RagdollSpawning { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RagdollSpawned> RagdollSpawned { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Role</c>. If this is cancelled it comes again in every frame the player stays there.</summary>
-    public static event Action<RustSL.PlayerEscaping> PlayerEscaping { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerEscaped> PlayerEscaped { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerCuffing> PlayerCuffing { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerCuffed> PlayerCuffed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerEscaping> PlayerEscaping { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerEscaped> PlayerEscaped { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerCuffing> PlayerCuffing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerCuffed> PlayerCuffed { add => On(value); remove => Off(value); }
     /// <summary><c>Player</c> is <c>null</c> if nobody unties them, like when the captor is gone.</summary>
-    public static event Action<RustSL.PlayerUncuffing> PlayerUncuffing { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUncuffed> PlayerUncuffed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUncuffing> PlayerUncuffing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUncuffed> PlayerUncuffed { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Intensity</c> and <c>Seconds</c>.</summary>
-    public static event Action<RustSL.PlayerUpdatingEffect> PlayerUpdatingEffect { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUpdatedEffect> PlayerUpdatedEffect { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.HumeShieldBroken> HumeShieldBroken { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedSpectator> PlayerChangedSpectator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerJumped> PlayerJumped { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedMovement> PlayerChangedMovement { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedRoom> PlayerChangedRoom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedZone> PlayerChangedZone { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerTogglingNoclip> PlayerTogglingNoclip { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerToggledNoclip> PlayerToggledNoclip { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerEnteringPocket> PlayerEnteringPocket { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerEnteredPocket> PlayerEnteredPocket { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUpdatingEffect> PlayerUpdatingEffect { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUpdatedEffect> PlayerUpdatedEffect { add => On(value); remove => Off(value); }
+    public static event Action<Patina.HumeShieldBroken> HumeShieldBroken { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedSpectator> PlayerChangedSpectator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerJumped> PlayerJumped { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedMovement> PlayerChangedMovement { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedRoom> PlayerChangedRoom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedZone> PlayerChangedZone { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerTogglingNoclip> PlayerTogglingNoclip { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerToggledNoclip> PlayerToggledNoclip { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerEnteringPocket> PlayerEnteringPocket { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerEnteredPocket> PlayerEnteredPocket { add => On(value); remove => Off(value); }
     /// <summary>A player goes through an exit. Change <c>Success</c>: a wrong exit kills.</summary>
-    public static event Action<RustSL.PlayerLeavingPocket> PlayerLeavingPocket { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerLeftPocket> PlayerLeftPocket { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerLeavingPocket> PlayerLeavingPocket { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerLeftPocket> PlayerLeftPocket { add => On(value); remove => Off(value); }
     /// <summary>Comes again every frame while the player stays, if it is cancelled.</summary>
-    public static event Action<RustSL.PlayerEnteringHazard> PlayerEnteringHazard { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerEnteredHazard> PlayerEnteredHazard { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerLeftHazard> PlayerLeftHazard { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerEnteringHazard> PlayerEnteringHazard { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerEnteredHazard> PlayerEnteredHazard { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerLeftHazard> PlayerLeftHazard { add => On(value); remove => Off(value); }
     /// <summary>Somebody speaks. Comes with every packet, 100 times per second.</summary>
-    public static event Action<RustSL.PlayerSendingVoice> PlayerSendingVoice { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerSendingVoice> PlayerSendingVoice { add => On(value); remove => Off(value); }
     /// <summary><c>Player</c> is about to hear <c>Sender</c>. Comes once per packet and listener.</summary>
-    public static event Action<RustSL.PlayerReceivingVoice> PlayerReceivingVoice { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReceivingVoice> PlayerReceivingVoice { add => On(value); remove => Off(value); }
     /// <summary>Comes again every frame while the player speaks, if it is cancelled.</summary>
-    public static event Action<RustSL.PlayerUsingIntercom> PlayerUsingIntercom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUsedIntercom> PlayerUsedIntercom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUsingIntercom> PlayerUsingIntercom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUsedIntercom> PlayerUsedIntercom { add => On(value); remove => Off(value); }
     /// <summary><c>kind</c> is what the player takes in the hands.</summary>
-    public static event Action<RustSL.PlayerChangingItem> PlayerChangingItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedItem> PlayerChangedItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingItem> PlayerChangingItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedItem> PlayerChangedItem { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Throw</c>, whether the item flies away instead of falling.</summary>
-    public static event Action<RustSL.PlayerDroppingItem> PlayerDroppingItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerDroppedItem> PlayerDroppedItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDroppingItem> PlayerDroppingItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDroppedItem> PlayerDroppedItem { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.PlayerDroppingAmmo> PlayerDroppingAmmo { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerDroppedAmmo> PlayerDroppedAmmo { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDroppingAmmo> PlayerDroppingAmmo { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDroppedAmmo> PlayerDroppedAmmo { add => On(value); remove => Off(value); }
     /// <summary>A player starts to take something: items, ammo, armour or candies.</summary>
-    public static event Action<RustSL.PlayerSearchingPickup> PlayerSearchingPickup { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerSearchingPickup> PlayerSearchingPickup { add => On(value); remove => Off(value); }
     /// <summary>The time is over and the pickup becomes the player's, whatever it is.</summary>
-    public static event Action<RustSL.PlayerPickingUp> PlayerPickingUp { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerPickedUp> PlayerPickedUp { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUsingItem> PlayerUsingItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUsedItem> PlayerUsedItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerCancellingItem> PlayerCancellingItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerCancelledItem> PlayerCancelledItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerPickingUp> PlayerPickingUp { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerPickedUp> PlayerPickedUp { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUsingItem> PlayerUsingItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUsedItem> PlayerUsedItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerCancellingItem> PlayerCancellingItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerCancelledItem> PlayerCancelledItem { add => On(value); remove => Off(value); }
     /// <summary>Change <c>FullForce</c>.</summary>
-    public static event Action<RustSL.PlayerThrowingProjectile> PlayerThrowingProjectile { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerThrewProjectile> PlayerThrewProjectile { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerThrowingProjectile> PlayerThrowingProjectile { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerThrewProjectile> PlayerThrewProjectile { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Tails</c>.</summary>
-    public static event Action<RustSL.PlayerFlippingCoin> PlayerFlippingCoin { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerFlippedCoin> PlayerFlippedCoin { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInspectingItem> PlayerInspectingItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInspectedItem> PlayerInspectedItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerFlippingCoin> PlayerFlippingCoin { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerFlippedCoin> PlayerFlippedCoin { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInspectingItem> PlayerInspectingItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInspectedItem> PlayerInspectedItem { add => On(value); remove => Off(value); }
     /// <summary>A flashlight or lantern. Change <c>Enabled</c>.</summary>
-    public static event Action<RustSL.PlayerTogglingLight> PlayerTogglingLight { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerToggledLight> PlayerToggledLight { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerTogglingRadio> PlayerTogglingRadio { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerToggledRadio> PlayerToggledRadio { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerTogglingLight> PlayerTogglingLight { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerToggledLight> PlayerToggledLight { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerTogglingRadio> PlayerTogglingRadio { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerToggledRadio> PlayerToggledRadio { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Range</c>: 0 is short and 1 is long.</summary>
-    public static event Action<RustSL.PlayerChangingRadioRange> PlayerChangingRadioRange { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedRadioRange> PlayerChangedRadioRange { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingRadioRange> PlayerChangingRadioRange { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedRadioRange> PlayerChangedRadioRange { add => On(value); remove => Off(value); }
     /// <summary>Takes candies from the bowl. Change <c>Candy</c> and <c>LoseHands</c>.</summary>
-    public static event Action<RustSL.PlayerTakingCandy> PlayerTakingCandy { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerTookCandy> PlayerTookCandy { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerShooting> PlayerShooting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerShot> PlayerShot { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerDryFiring> PlayerDryFiring { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerDryFired> PlayerDryFired { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerReloading> PlayerReloading { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerReloaded> PlayerReloaded { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUnloading> PlayerUnloading { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUnloaded> PlayerUnloaded { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerAimed> PlayerAimed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerTakingCandy> PlayerTakingCandy { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerTookCandy> PlayerTookCandy { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerShooting> PlayerShooting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerShot> PlayerShot { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDryFiring> PlayerDryFiring { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDryFired> PlayerDryFired { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReloading> PlayerReloading { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerReloaded> PlayerReloaded { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnloading> PlayerUnloading { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnloaded> PlayerUnloaded { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerAimed> PlayerAimed { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Code</c>.</summary>
-    public static event Action<RustSL.PlayerChangingAttachments> PlayerChangingAttachments { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerChangedAttachments> PlayerChangedAttachments { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangingAttachments> PlayerChangingAttachments { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerChangedAttachments> PlayerChangedAttachments { add => On(value); remove => Off(value); }
     /// <summary>The light of a firearm. Change <c>Enabled</c>.</summary>
-    public static event Action<RustSL.PlayerTogglingWeaponLight> PlayerTogglingWeaponLight { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerToggledWeaponLight> PlayerToggledWeaponLight { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerTogglingWeaponLight> PlayerTogglingWeaponLight { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerToggledWeaponLight> PlayerToggledWeaponLight { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Size</c>.</summary>
-    public static event Action<RustSL.HitmarkerSending> HitmarkerSending { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.HitmarkerSent> HitmarkerSent { add => On(value); remove => Off(value); }
+    public static event Action<Patina.HitmarkerSending> HitmarkerSending { add => On(value); remove => Off(value); }
+    public static event Action<Patina.HitmarkerSent> HitmarkerSent { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.WindowDamaging> WindowDamaging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WindowDamaged> WindowDamaged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WindowDamaging> WindowDamaging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WindowDamaged> WindowDamaged { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.ShootingTargetDamaging> ShootingTargetDamaging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.ShootingTargetDamaged> ShootingTargetDamaged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ShootingTargetDamaging> ShootingTargetDamaging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ShootingTargetDamaged> ShootingTargetDamaged { add => On(value); remove => Off(value); }
     /// <summary>Change <c>CanOpen</c>, whether the player's cards and role are enough. Cancelling does nothing at all, not even the sound of a refusal.</summary>
-    public static event Action<RustSL.PlayerInteractingDoor> PlayerInteractingDoor { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInteractedDoor> PlayerInteractedDoor { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInteractingElevator> PlayerInteractingElevator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInteractedElevator> PlayerInteractedElevator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractingDoor> PlayerInteractingDoor { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractedDoor> PlayerInteractedDoor { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractingElevator> PlayerInteractingElevator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractedElevator> PlayerInteractedElevator { add => On(value); remove => Off(value); }
     /// <summary>Change <c>CanOpen</c>.</summary>
-    public static event Action<RustSL.PlayerInteractingLocker> PlayerInteractingLocker { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInteractedLocker> PlayerInteractedLocker { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractingLocker> PlayerInteractingLocker { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractedLocker> PlayerInteractedLocker { add => On(value); remove => Off(value); }
     /// <summary>A player touches a generator, before the events below.</summary>
-    public static event Action<RustSL.PlayerInteractingGenerator> PlayerInteractingGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerInteractedGenerator> PlayerInteractedGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractingGenerator> PlayerInteractingGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractedGenerator> PlayerInteractedGenerator { add => On(value); remove => Off(value); }
     /// <summary>Change <c>CanOpen</c>.</summary>
-    public static event Action<RustSL.PlayerUnlockingGenerator> PlayerUnlockingGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUnlockedGenerator> PlayerUnlockedGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerOpeningGenerator> PlayerOpeningGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerOpenedGenerator> PlayerOpenedGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerClosingGenerator> PlayerClosingGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerClosedGenerator> PlayerClosedGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerActivatingGenerator> PlayerActivatingGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerActivatedGenerator> PlayerActivatedGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerDeactivatingGenerator> PlayerDeactivatingGenerator { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerDeactivatedGenerator> PlayerDeactivatedGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnlockingGenerator> PlayerUnlockingGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnlockedGenerator> PlayerUnlockedGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerOpeningGenerator> PlayerOpeningGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerOpenedGenerator> PlayerOpenedGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerClosingGenerator> PlayerClosingGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerClosedGenerator> PlayerClosedGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerActivatingGenerator> PlayerActivatingGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerActivatedGenerator> PlayerActivatedGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDeactivatingGenerator> PlayerDeactivatingGenerator { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerDeactivatedGenerator> PlayerDeactivatedGenerator { add => On(value); remove => Off(value); }
     /// <summary>The countdown of a generator is over. Cancelling switches it off again.</summary>
-    public static event Action<RustSL.GeneratorEngaging> GeneratorEngaging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.GeneratorEngaged> GeneratorEngaged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.GeneratorEngaging> GeneratorEngaging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.GeneratorEngaged> GeneratorEngaged { add => On(value); remove => Off(value); }
     /// <summary>A player uses an interactable toy.</summary>
-    public static event Action<RustSL.PlayerInteractingToy> PlayerInteractingToy { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractingToy> PlayerInteractingToy { add => On(value); remove => Off(value); }
     /// <summary>The player used it, for as long as it asks for.</summary>
-    public static event Action<RustSL.PlayerInteractedToy> PlayerInteractedToy { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerAbortedToy> PlayerAbortedToy { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerInteractedToy> PlayerInteractedToy { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerAbortedToy> PlayerAbortedToy { add => On(value); remove => Off(value); }
     /// <summary>A Tesla gate sees a player close enough to shock.</summary>
-    public static event Action<RustSL.TeslaTriggering> TeslaTriggering { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.TeslaTriggered> TeslaTriggered { add => On(value); remove => Off(value); }
+    public static event Action<Patina.TeslaTriggering> TeslaTriggering { add => On(value); remove => Off(value); }
+    public static event Action<Patina.TeslaTriggered> TeslaTriggered { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.DoorDamaging> DoorDamaging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DoorDamaged> DoorDamaged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DoorRepairing> DoorRepairing { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DoorRepaired> DoorRepaired { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DoorLockChanged> DoorLockChanged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.ElevatorChanged> ElevatorChanged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.RoomLightsChanged> RoomLightsChanged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.RoomColorChanged> RoomColorChanged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PickupCreated> PickupCreated { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PickupDestroyed> PickupDestroyed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DoorDamaging> DoorDamaging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DoorDamaged> DoorDamaged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DoorRepairing> DoorRepairing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DoorRepaired> DoorRepaired { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DoorLockChanged> DoorLockChanged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ElevatorChanged> ElevatorChanged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoomLightsChanged> RoomLightsChanged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.RoomColorChanged> RoomColorChanged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PickupCreated> PickupCreated { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PickupDestroyed> PickupDestroyed { add => On(value); remove => Off(value); }
     /// <summary>The map places an item. Change <c>Kind</c>.</summary>
-    public static event Action<RustSL.ItemSpawning> ItemSpawning { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.ItemSpawned> ItemSpawned { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ItemSpawning> ItemSpawning { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ItemSpawned> ItemSpawned { add => On(value); remove => Off(value); }
     /// <summary>The fuse of a grenade or another projectile is over. Change <c>Position</c>.</summary>
-    public static event Action<RustSL.ProjectileExploding> ProjectileExploding { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.ProjectileExploded> ProjectileExploded { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ProjectileExploding> ProjectileExploding { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ProjectileExploded> ProjectileExploded { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Position</c>.</summary>
-    public static event Action<RustSL.ExplosionSpawning> ExplosionSpawning { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.ExplosionSpawned> ExplosionSpawned { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ExplosionSpawning> ExplosionSpawning { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ExplosionSpawned> ExplosionSpawned { add => On(value); remove => Off(value); }
     /// <summary><c>Player</c> is <c>null</c> if the server starts it.</summary>
-    public static event Action<RustSL.WarheadStarting> WarheadStarting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WarheadStarted> WarheadStarted { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WarheadStopping> WarheadStopping { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WarheadStopped> WarheadStopped { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WarheadDetonating> WarheadDetonating { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WarheadDetonated> WarheadDetonated { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WarheadStarting> WarheadStarting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WarheadStarted> WarheadStarted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WarheadStopping> WarheadStopping { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WarheadStopped> WarheadStopped { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WarheadDetonating> WarheadDetonating { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WarheadDetonated> WarheadDetonated { add => On(value); remove => Off(value); }
     /// <summary>Nobody is left to come back, so the warhead starts for good.</summary>
-    public static event Action<RustSL.DeadmanActivating> DeadmanActivating { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DeadmanActivated> DeadmanActivated { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DeadmanActivating> DeadmanActivating { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DeadmanActivated> DeadmanActivated { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Enabled</c>.</summary>
-    public static event Action<RustSL.PlayerUsingWarheadLever> PlayerUsingWarheadLever { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUsedWarheadLever> PlayerUsedWarheadLever { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUsingWarheadLever> PlayerUsingWarheadLever { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUsedWarheadLever> PlayerUsedWarheadLever { add => On(value); remove => Off(value); }
     /// <summary>The cover of the button on the surface. Change <c>CanOpen</c>.</summary>
-    public static event Action<RustSL.PlayerUnlockingWarhead> PlayerUnlockingWarhead { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.PlayerUnlockedWarhead> PlayerUnlockedWarhead { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DecontaminationAnnounced> DecontaminationAnnounced { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DecontaminationStarting> DecontaminationStarting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.DecontaminationStarted> DecontaminationStarted { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnlockingWarhead> PlayerUnlockingWarhead { add => On(value); remove => Off(value); }
+    public static event Action<Patina.PlayerUnlockedWarhead> PlayerUnlockedWarhead { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DecontaminationAnnounced> DecontaminationAnnounced { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DecontaminationStarting> DecontaminationStarting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.DecontaminationStarted> DecontaminationStarted { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Text</c> and <c>Subtitles</c>. The death of an SCP comes as <c>ScpTerminationAnnouncing</c> instead.</summary>
-    public static event Action<RustSL.CassieQueuing> CassieQueuing { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.CassieQueued> CassieQueued { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.CassiePlaying> CassiePlaying { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.CassieFinished> CassieFinished { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CassieQueuing> CassieQueuing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CassieQueued> CassieQueued { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CassiePlaying> CassiePlaying { add => On(value); remove => Off(value); }
+    public static event Action<Patina.CassieFinished> CassieFinished { add => On(value); remove => Off(value); }
     /// <summary>The death of an SCP is about to be announced.</summary>
-    public static event Action<RustSL.ScpTerminationAnnouncing> ScpTerminationAnnouncing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.ScpTerminationAnnouncing> ScpTerminationAnnouncing { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Players</c>, who spawns.</summary>
-    public static event Action<RustSL.WaveRespawning> WaveRespawning { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WaveRespawned> WaveRespawned { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WaveRespawning> WaveRespawning { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WaveRespawned> WaveRespawned { add => On(value); remove => Off(value); }
     /// <summary>The vehicle of a wave is about to leave.</summary>
-    public static event Action<RustSL.WaveArriving> WaveArriving { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.WaveArrived> WaveArrived { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WaveArriving> WaveArriving { add => On(value); remove => Off(value); }
+    public static event Action<Patina.WaveArrived> WaveArrived { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.InfluenceChanging> InfluenceChanging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.InfluenceChanged> InfluenceChanged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.InfluenceChanging> InfluenceChanging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.InfluenceChanged> InfluenceChanged { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Knob</c>.</summary>
-    public static event Action<RustSL.Scp914Activating> Scp914Activating { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914Activated> Scp914Activated { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914Activating> Scp914Activating { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914Activated> Scp914Activated { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Knob</c>.</summary>
-    public static event Action<RustSL.Scp914KnobChanging> Scp914KnobChanging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914KnobChanged> Scp914KnobChanged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914KnobChanging> Scp914KnobChanging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914KnobChanged> Scp914KnobChanged { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Position</c>, where it comes out.</summary>
-    public static event Action<RustSL.Scp914ProcessingPickup> Scp914ProcessingPickup { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914ProcessedPickup> Scp914ProcessedPickup { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914ProcessingPlayer> Scp914ProcessingPlayer { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914ProcessedPlayer> Scp914ProcessedPlayer { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914ProcessingItem> Scp914ProcessingItem { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp914ProcessedItem> Scp914ProcessedItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914ProcessingPickup> Scp914ProcessingPickup { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914ProcessedPickup> Scp914ProcessedPickup { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914ProcessingPlayer> Scp914ProcessingPlayer { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914ProcessedPlayer> Scp914ProcessedPlayer { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914ProcessingItem> Scp914ProcessingItem { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp914ProcessedItem> Scp914ProcessedItem { add => On(value); remove => Off(value); }
     /// <summary>SCP-049 hits somebody. Change <c>InstantKill</c>.</summary>
-    public static event Action<RustSL.Scp049Attacking> Scp049Attacking { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049Attacked> Scp049Attacked { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049StartingResurrection> Scp049StartingResurrection { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049Resurrecting> Scp049Resurrecting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049Resurrected> Scp049Resurrected { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049UsingCall> Scp049UsingCall { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049UsedCall> Scp049UsedCall { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049UsingSense> Scp049UsingSense { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049UsedSense> Scp049UsedSense { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049LostTarget> Scp049LostTarget { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp049KilledTarget> Scp049KilledTarget { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp0492ConsumingCorpse> Scp0492ConsumingCorpse { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049Attacking> Scp049Attacking { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049Attacked> Scp049Attacked { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049StartingResurrection> Scp049StartingResurrection { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049Resurrecting> Scp049Resurrecting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049Resurrected> Scp049Resurrected { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049UsingCall> Scp049UsingCall { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049UsedCall> Scp049UsedCall { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049UsingSense> Scp049UsingSense { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049UsedSense> Scp049UsedSense { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049LostTarget> Scp049LostTarget { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp049KilledTarget> Scp049KilledTarget { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp0492ConsumingCorpse> Scp0492ConsumingCorpse { add => On(value); remove => Off(value); }
     /// <summary>The corpse is eaten.</summary>
-    public static event Action<RustSL.Scp0492ConsumedCorpse> Scp0492ConsumedCorpse { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp0492ConsumedCorpse> Scp0492ConsumedCorpse { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Camera</c>.</summary>
-    public static event Action<RustSL.Scp079ChangingCamera> Scp079ChangingCamera { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079ChangedCamera> Scp079ChangedCamera { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079ChangingCamera> Scp079ChangingCamera { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079ChangedCamera> Scp079ChangedCamera { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.Scp079GainingExperience> Scp079GainingExperience { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079GainedExperience> Scp079GainedExperience { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079GainingExperience> Scp079GainingExperience { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079GainedExperience> Scp079GainedExperience { add => On(value); remove => Off(value); }
     /// <summary><c>Tier</c> counts from 1, like the levels players see.</summary>
-    public static event Action<RustSL.Scp079LevelingUp> Scp079LevelingUp { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079LeveledUp> Scp079LeveledUp { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079LockingDoor> Scp079LockingDoor { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079LockedDoor> Scp079LockedDoor { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079UnlockingDoor> Scp079UnlockingDoor { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079UnlockedDoor> Scp079UnlockedDoor { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079LockingRoom> Scp079LockingRoom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079LockedRoom> Scp079LockedRoom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079UnlockedRoom> Scp079UnlockedRoom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079BlackingOutRoom> Scp079BlackingOutRoom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079BlackedOutRoom> Scp079BlackedOutRoom { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079BlackingOutZone> Scp079BlackingOutZone { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079BlackedOutZone> Scp079BlackedOutZone { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079UsingTesla> Scp079UsingTesla { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079UsedTesla> Scp079UsedTesla { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LevelingUp> Scp079LevelingUp { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LeveledUp> Scp079LeveledUp { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LockingDoor> Scp079LockingDoor { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LockedDoor> Scp079LockedDoor { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079UnlockingDoor> Scp079UnlockingDoor { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079UnlockedDoor> Scp079UnlockedDoor { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LockingRoom> Scp079LockingRoom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LockedRoom> Scp079LockedRoom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079UnlockedRoom> Scp079UnlockedRoom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079BlackingOutRoom> Scp079BlackingOutRoom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079BlackedOutRoom> Scp079BlackedOutRoom { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079BlackingOutZone> Scp079BlackingOutZone { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079BlackedOutZone> Scp079BlackedOutZone { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079UsingTesla> Scp079UsingTesla { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079UsedTesla> Scp079UsedTesla { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Position</c> and <c>Ping</c>.</summary>
-    public static event Action<RustSL.Scp079Pinging> Scp079Pinging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079Pinged> Scp079Pinged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079Recontaining> Scp079Recontaining { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079Recontained> Scp079Recontained { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079Pinging> Scp079Pinging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079Pinged> Scp079Pinged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079Recontaining> Scp079Recontaining { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079Recontained> Scp079Recontained { add => On(value); remove => Off(value); }
     /// <summary>SCP-2176 cuts the signal, or gives it back with 0 <c>Seconds</c>. Change <c>Seconds</c>.</summary>
-    public static event Action<RustSL.Scp079LosingSignal> Scp079LosingSignal { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079LostSignal> Scp079LostSignal { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079StartedScan> Scp079StartedScan { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp079FinishedScan> Scp079FinishedScan { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LosingSignal> Scp079LosingSignal { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079LostSignal> Scp079LostSignal { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079StartedScan> Scp079StartedScan { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp079FinishedScan> Scp079FinishedScan { add => On(value); remove => Off(value); }
     /// <summary>Comes again every frame while they look, if it is cancelled.</summary>
-    public static event Action<RustSL.Scp096AddingTarget> Scp096AddingTarget { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096AddedTarget> Scp096AddedTarget { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096AddingTarget> Scp096AddingTarget { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096AddedTarget> Scp096AddedTarget { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Seconds</c>.</summary>
-    public static event Action<RustSL.Scp096Enraging> Scp096Enraging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096Enraged> Scp096Enraged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096ChangedState> Scp096ChangedState { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096Charging> Scp096Charging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096Charged> Scp096Charged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096PryingGate> Scp096PryingGate { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096PriedGate> Scp096PriedGate { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096TryingNotToCry> Scp096TryingNotToCry { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096TriedNotToCry> Scp096TriedNotToCry { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096StartedCrying> Scp096StartedCrying { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096Attacking> Scp096Attacking { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp096Attacked> Scp096Attacked { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106Attacking> Scp106Attacking { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106Attacked> Scp106Attacked { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106Teleporting> Scp106Teleporting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106Teleported> Scp106Teleported { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106ChangingStalk> Scp106ChangingStalk { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106ChangedStalk> Scp106ChangedStalk { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096Enraging> Scp096Enraging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096Enraged> Scp096Enraged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096ChangedState> Scp096ChangedState { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096Charging> Scp096Charging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096Charged> Scp096Charged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096PryingGate> Scp096PryingGate { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096PriedGate> Scp096PriedGate { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096TryingNotToCry> Scp096TryingNotToCry { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096TriedNotToCry> Scp096TriedNotToCry { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096StartedCrying> Scp096StartedCrying { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096Attacking> Scp096Attacking { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp096Attacked> Scp096Attacked { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106Attacking> Scp106Attacking { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106Attacked> Scp106Attacked { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106Teleporting> Scp106Teleporting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106Teleported> Scp106Teleported { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106ChangingStalk> Scp106ChangingStalk { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106ChangedStalk> Scp106ChangedStalk { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Position</c>.</summary>
-    public static event Action<RustSL.Scp106UsingAtlas> Scp106UsingAtlas { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp106UsedAtlas> Scp106UsedAtlas { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106UsingAtlas> Scp106UsingAtlas { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp106UsedAtlas> Scp106UsedAtlas { add => On(value); remove => Off(value); }
     /// <summary>Comes again every frame while they look, if it is cancelled.</summary>
-    public static event Action<RustSL.Scp173AddingObserver> Scp173AddingObserver { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173AddedObserver> Scp173AddedObserver { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173RemovedObserver> Scp173RemovedObserver { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173ChangingSpeed> Scp173ChangingSpeed { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173ChangedSpeed> Scp173ChangedSpeed { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173PlacingTantrum> Scp173PlacingTantrum { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173PlacedTantrum> Scp173PlacedTantrum { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173AddingObserver> Scp173AddingObserver { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173AddedObserver> Scp173AddedObserver { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173RemovedObserver> Scp173RemovedObserver { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173ChangingSpeed> Scp173ChangingSpeed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173ChangedSpeed> Scp173ChangedSpeed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173PlacingTantrum> Scp173PlacingTantrum { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173PlacedTantrum> Scp173PlacedTantrum { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Position</c>.</summary>
-    public static event Action<RustSL.Scp173Teleporting> Scp173Teleporting { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173Teleported> Scp173Teleported { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173Snapping> Scp173Snapping { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp173Snapped> Scp173Snapped { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939Attacking> Scp939Attacking { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939Attacked> Scp939Attacked { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939Lunging> Scp939Lunging { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939Lunged> Scp939Lunged { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939Focused> Scp939Focused { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939PlacingCloud> Scp939PlacingCloud { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp939PlacedCloud> Scp939PlacedCloud { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Disguising> Scp3114Disguising { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Disguised> Scp3114Disguised { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173Teleporting> Scp173Teleporting { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173Teleported> Scp173Teleported { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173Snapping> Scp173Snapping { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp173Snapped> Scp173Snapped { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939Attacking> Scp939Attacking { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939Attacked> Scp939Attacked { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939Lunging> Scp939Lunging { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939Lunged> Scp939Lunged { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939Focused> Scp939Focused { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939PlacingCloud> Scp939PlacingCloud { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp939PlacedCloud> Scp939PlacedCloud { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Disguising> Scp3114Disguising { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Disguised> Scp3114Disguised { add => On(value); remove => Off(value); }
     /// <summary><c>Forced</c> when the disguise ran out. It then comes again every frame if it is cancelled.</summary>
-    public static event Action<RustSL.Scp3114Revealing> Scp3114Revealing { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Revealed> Scp3114Revealed { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Strangling> Scp3114Strangling { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Strangled> Scp3114Strangled { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Released> Scp3114Released { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp3114Danced> Scp3114Danced { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Revealing> Scp3114Revealing { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Revealed> Scp3114Revealed { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Strangling> Scp3114Strangling { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Strangled> Scp3114Strangled { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Released> Scp3114Released { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp3114Danced> Scp3114Danced { add => On(value); remove => Off(value); }
     /// <summary>Change <c>Amount</c>.</summary>
-    public static event Action<RustSL.Scp127GainingExperience> Scp127GainingExperience { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp127GainedExperience> Scp127GainedExperience { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp127GainingExperience> Scp127GainingExperience { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp127GainedExperience> Scp127GainedExperience { add => On(value); remove => Off(value); }
     /// <summary><c>Tier</c> counts from 1. Comes again with the next experience if it is cancelled.</summary>
-    public static event Action<RustSL.Scp127LevelingUp> Scp127LevelingUp { add => On(value); remove => Off(value); }
-    public static event Action<RustSL.Scp127LeveledUp> Scp127LeveledUp { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp127LevelingUp> Scp127LevelingUp { add => On(value); remove => Off(value); }
+    public static event Action<Patina.Scp127LeveledUp> Scp127LeveledUp { add => On(value); remove => Off(value); }
 }
 
 /// <summary>Every frame, with the seconds since the last one. A <c>timer</c> is cheaper for anything that can wait.</summary>

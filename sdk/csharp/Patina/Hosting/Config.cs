@@ -4,7 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 
-namespace RustSL.Hosting;
+namespace Patina.Hosting;
 
 /// <summary>Says what is wrong in <c>config.toml</c>.</summary>
 internal sealed class ConfigException(string message) : Exception(message);
@@ -152,7 +152,7 @@ public static class Converters
     {
         internal override Value Write(Color value) => new Value.Text(value.ToHex());
         internal override Color Read(Value value, Color old, string path) =>
-            value is Value.Text v && RustSL.Color.TryParse(v.Is, out var color) ? color : throw Wrong(path, "a colour like \"#ff8800\"", value);
+            value is Value.Text v && Patina.Color.TryParse(v.Is, out var color) ? color : throw Wrong(path, "a colour like \"#ff8800\"", value);
     }
     private sealed class FloatsConverter<T>(int count, string names, Func<T, float[]> split, Func<float[], T> join) : Converter<T>
     {

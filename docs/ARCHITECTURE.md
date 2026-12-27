@@ -21,7 +21,8 @@ from values extracted from the game's assets (see [`data/README.md`](../data/REA
 
 ## Plugins
 
-[`PLUGINS.md`](PLUGINS.md) is the guide for authors. This is how it works inside.
+The plugin API is called Patina, and [`PLUGINS.md`](PLUGINS.md) is the guide for authors. This is how it
+works inside.
 
 Rust has no stable ABI, so a plugin and the server only share C functions and bytes. A plugin
 exports one static, `RUSTSL_PLUGIN`, with the functions that create, call and destroy it. Events,

@@ -2,6 +2,7 @@
 //! (`ServerConsole.RefreshPublicKey`).
 use sha2::{Digest, Sha256};
 use sl_auth::keys::{self, CentralKey};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -163,21 +164,27 @@ pub async fn refresh_public_key_once(central: Central, app_folder: PathBuf, majo
 
 /// HttpQuery.Get; the error text keeps the URL and its token out.
 pub async fn get_text(url: &str) -> Result<String, String> {
-    let request = async {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).user_agent("SCPSL").build()?;
-        client.get(url).send().await?.error_for_status()?.text().await
-    };
-    request.await.map_err(|e: reqwest::Error| e.without_url().to_string())
+    text(Duration::from_secs(30), |client| client.get(url)).await
 }
 
 /// HttpQuery.Post, with `ManagedHttp.TimeOut`.
 pub async fn post(url: &str, body: String, content_type: &str) -> Result<String, String> {
-    let request = async {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent("SCPSL").build()?;
-        let request = client.post(url).header("Content-Type", content_type).body(body);
-        request.send().await?.error_for_status()?.text().await
+    text(Duration::from_secs(15), |client| client.post(url).header("Content-Type", content_type).body(body.clone())).await
+}
+/// Over IPv4 where that works: the public list refuses servers that show up with an IPv6 address.
+async fn text(timeout: Duration, request: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder) -> Result<String, String> {
+    let send = async |from: Option<IpAddr>| {
+        let client = reqwest::Client::builder().timeout(timeout).user_agent("SCPSL").local_address(from).build()?;
+        request(&client).send().await
     };
-    request.await.map_err(|e: reqwest::Error| e.without_url().to_string())
+    let answer = async {
+        let mut answer = send(Some(Ipv4Addr::UNSPECIFIED.into())).await;
+        if answer.as_ref().is_err_and(reqwest::Error::is_connect) {
+            answer = send(None).await;
+        }
+        answer?.error_for_status()?.text().await
+    };
+    answer.await.map_err(|e: reqwest::Error| e.without_url().to_string())
 }
 pub async fn post_form(url: &str, body: String) -> Result<String, String> {
     post(url, body, "application/x-www-form-urlencoded").await
@@ -185,4 +192,32 @@ pub async fn post_form(url: &str, body: String) -> Result<String, String> {
 
 async fn fetch(client: &reqwest::Client, url: &str) -> reqwest::Result<PublicKeyResponse> {
     client.get(url).send().await?.error_for_status()?.json().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Answers one request with the kind of address it came from.
+    async fn answer_one(listener: tokio::net::TcpListener) {
+        let (mut stream, from) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0; 2048]).await.unwrap();
+        let kind = if from.is_ipv4() { "IPv4" } else { "IPv6" };
+        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{kind}").as_bytes()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn requests_use_ipv4_and_ipv6_only_without_it() {
+        let v4 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = v4.local_addr().unwrap().port();
+        // Not every computer has IPv6.
+        let v6 = tokio::net::TcpListener::bind(("::1", port)).await;
+        tokio::spawn(answer_one(v4));
+        assert_eq!(get_text(&format!("http://localhost:{port}/")).await.as_deref(), Ok("IPv4"));
+        if let Ok(v6) = v6 {
+            tokio::spawn(answer_one(v6));
+            assert_eq!(post_form(&format!("http://[::1]:{port}/"), "a=b".into()).await.as_deref(), Ok("IPv6"));
+        }
+    }
 }

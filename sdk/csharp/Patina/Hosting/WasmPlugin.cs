@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace RustSL.Hosting;
+namespace Patina.Hosting;
 
 /// <summary>The two functions of <c>plugin.wit</c>, as WebAssembly components pass bytes around.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

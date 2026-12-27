@@ -1,7 +1,7 @@
 // Compares the bytes of every event and call with the ones Rust writes:
 // cargo run -p sl-csharp -- samples samples.bin && dotnet run --project sdk/csharp/Tests samples.bin
 using System.Buffers.Binary;
-using RustSL;
+using Patina;
 
 static class Program
 {

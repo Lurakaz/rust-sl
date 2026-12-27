@@ -1,4 +1,4 @@
-//! Write native plugins for rust-sl, the SCP: Secret Laboratory server in Rust.
+//! Patina, the plugin API of rust-sl, the SCP: Secret Laboratory server in Rust.
 //!
 //! A plugin is a library (`.dll` or `.so`) the server loads at start. It listens to events,
 //! adds commands and changes the game through safe Rust, without .NET.

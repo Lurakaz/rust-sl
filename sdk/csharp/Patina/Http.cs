@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace RustSL;
+namespace Patina;
 
 /// <summary>Web requests, like to a Discord webhook. The game goes on while one waits for its answer.</summary>
 /// <remarks><c>HttpClient</c> does not work in plugins. Write JSON with <c>System.Text.Json.Nodes.JsonObject</c>.</remarks>

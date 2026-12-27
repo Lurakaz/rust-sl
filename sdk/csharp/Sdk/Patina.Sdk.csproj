@@ -2,10 +2,10 @@
   <!-- dotnet pack sdk/csharp/Sdk: the package plugin projects name as their SDK. -->
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
-    <PackageId>RustSL.Plugin</PackageId>
-    <Version>1.5.0</Version>
+    <PackageId>Patina</PackageId>
+    <Version>1.6.0</Version>
     <Authors>rust-sl</Authors>
-    <Description>Makes plugins for rust-sl, a server for SCP: Secret Laboratory, in C#.</Description>
+    <Description>Patina is the plugin API of rust-sl, a server for SCP: Secret Laboratory. This makes plugins in C#.</Description>
     <PackageProjectUrl>https://github.com/rustsl-labs/rust-sl</PackageProjectUrl>
     <PackageLicenseExpression>0BSD</PackageLicenseExpression>
     <PackageTags>scpsl rust-sl plugin wasm</PackageTags>
@@ -17,18 +17,18 @@
     <EnableDefaultItems>false</EnableDefaultItems>
     <!-- It has no code of its own. -->
     <NoWarn>$(NoWarn);NU5128;CS2008</NoWarn>
-    <BeforePack>$(BeforePack);RustSLParts</BeforePack>
-    <GenerateNuspecDependsOn>RustSLParts;$(GenerateNuspecDependsOn)</GenerateNuspecDependsOn>
+    <BeforePack>$(BeforePack);PatinaParts</BeforePack>
+    <GenerateNuspecDependsOn>PatinaParts;$(GenerateNuspecDependsOn)</GenerateNuspecDependsOn>
   </PropertyGroup>
   <ItemGroup>
     <None Include="Sdk.props;Sdk.targets" Pack="true" PackagePath="Sdk" />
     <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="../../plugin.wit" Pack="true" PackagePath="" />
-    <None Include="../RustSL/bin/Release/net10.0/RustSL.dll;../RustSL/bin/Release/net10.0/RustSL.xml" Pack="true" PackagePath="lib/net10.0" />
-    <None Include="../Generator/bin/Release/netstandard2.0/RustSL.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />
+    <None Include="../Patina/bin/Release/net10.0/Patina.dll;../Patina/bin/Release/net10.0/Patina.xml" Pack="true" PackagePath="lib/net10.0" />
+    <None Include="../Generator/bin/Release/netstandard2.0/Patina.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />
   </ItemGroup>
-  <Target Name="RustSLParts">
-    <MSBuild Projects="../RustSL/RustSL.csproj;../Generator/Generator.csproj" Targets="Restore" Properties="Configuration=Release;Step=Restore" />
-    <MSBuild Projects="../RustSL/RustSL.csproj;../Generator/Generator.csproj" Targets="Build" Properties="Configuration=Release" BuildInParallel="true" />
+  <Target Name="PatinaParts">
+    <MSBuild Projects="../Patina/Patina.csproj;../Generator/Generator.csproj" Targets="Restore" Properties="Configuration=Release;Step=Restore" />
+    <MSBuild Projects="../Patina/Patina.csproj;../Generator/Generator.csproj" Targets="Build" Properties="Configuration=Release" BuildInParallel="true" />
   </Target>
 </Project>

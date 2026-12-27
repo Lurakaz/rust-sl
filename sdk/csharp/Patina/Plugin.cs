@@ -1,4 +1,4 @@
-namespace RustSL;
+namespace Patina;
 
 /// <summary>The class every plugin has once. The server creates it when it starts or reloads its plugins.</summary>
 /// <remarks>Everything runs on the thread of the game, one thing after another. What takes long stops the game, so wait

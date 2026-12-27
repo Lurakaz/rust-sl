@@ -1,9 +1,9 @@
-# RustSL.Plugin
+# Patina
 
-Makes plugins for [rust-sl](https://github.com/rustsl-labs/rust-sl), a server for SCP: Secret Laboratory written in Rust, in C#.
+Patina is the plugin API of [rust-sl](https://github.com/rustsl-labs/rust-sl), a server for SCP: Secret Laboratory written in Rust. This package makes plugins in C#.
 
 ```xml
-<Project Sdk="RustSL.Plugin/1.5.0" />
+<Project Sdk="Patina/1.6.0" />
 ```
 
 ```csharp

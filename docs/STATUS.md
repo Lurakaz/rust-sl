@@ -13,8 +13,8 @@ ACKs, merging, fragmentation, ping and A2S queries.
 
 **Central server and preauth.** Cached central public key, ECDSA signatures, preauth
 challenges and idle mode. Server name expressions (`{player_count}`, `{if,...}`). Player
-reports reach staff, the Discord webhook and Northwood. Public server list registration is
-not part of the public source; see the [README](../README.md#known-limitations).
+reports reach staff, the Discord webhook and Northwood. The public server list, with its
+verification and the `!` central commands; see the [README](../README.md#public-server-list).
 
 **Configuration.** `YamlConfig` with the original semantics, the dedicated server folder
 layout and `config_gameplay.txt`. `cmdbinding.txt` is synced to clients when
