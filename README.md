@@ -316,6 +316,7 @@ with the steps to reproduce it.
 ## Special thanks
 
 - **[Unbistrackted](https://github.com/Unbistrackted)** - For giving me the original idea of rewriting SL Server Code in Rust.
+- **[NotZer0Two](https://github.com/NotZer0Two)** - For the idea of supporting plugins in C# through WebAssembly.
 - **Hubert Moszka** - For creating SCP:SL.
 
 ## License
