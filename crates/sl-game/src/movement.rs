@@ -536,13 +536,12 @@ impl World {
         } else {
             2
         };
-        motor.jump |= input.jump;
-        if let Some((waypoint, relative)) = input.position {
-            if self.layout.absolute(waypoint, relative).is_some() {
-                motor.has_report = true;
-                motor.reported.waypoint = waypoint;
-                motor.reported.relative = relative;
-            } else {
+        let known = input.position.filter(|&(waypoint, relative)| self.layout.absolute(waypoint, relative).is_some());
+        if let Some((waypoint, relative)) = known {
+            motor.report(waypoint, relative, input.jump);
+        } else {
+            motor.jump |= input.jump;
+            if let Some((waypoint, relative)) = input.position {
                 tracing::debug!(target: "fpc", id, waypoint, ?relative, reason = "unknown_waypoint", "position rejected");
             }
         }

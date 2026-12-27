@@ -52,7 +52,40 @@ pub(super) struct Motor {
     recent_noclip: f32,
     grace_age: f32,
     pub has_report: bool,
+    /// More than a meter behind the client, for the log.
+    behind: bool,
+    /// Where the client went since the motor last stood at its position.
+    trail: std::collections::VecDeque<Place>,
+    /// Whether the client jumped at a place of the trail that the motor has yet to reach.
+    jumps: bool,
+    /// The state whose speed a late motor keeps until it has caught up.
+    pace: Option<u8>,
+    /// The next place of the trail while the motor walks along it, and where that is now.
+    next: Option<usize>,
+    aim: Option<[f32; 3]>,
+    /// The time since the motor looked for its way, and where it stood.
+    looked: f32,
+    stood: [f32; 3],
 }
+
+/// A position a client sent, the state it got there with, and whether it jumped there.
+struct Place {
+    waypoint: u8,
+    relative: [f32; 3],
+    state: u8,
+    jump: bool,
+}
+impl Place {
+    fn at(&self, layout: &Layout) -> Option<[f32; 3]> {
+        layout.absolute(self.waypoint, self.relative)
+    }
+}
+
+/// The time a client may be ahead before its motor counts as late. Messages that come in time
+/// leave it one or two frames ahead.
+const LATE: f32 = 0.1;
+/// How many places of the client a motor remembers, enough for the longest gap that is allowed.
+const TRAIL: usize = 64;
 
 impl Motor {
     pub fn new(settings: &'static MotorSettings, role: Role, target: SpawnPoint) -> Self {
@@ -95,6 +128,14 @@ impl Motor {
             recent_noclip: 0.,
             grace_age: 2.,
             has_report: false,
+            behind: false,
+            trail: Default::default(),
+            jumps: false,
+            pace: None,
+            next: None,
+            aim: None,
+            looked: 0.,
+            stood: [0.; 3],
         }
     }
     /// Scp3114MovementModule changes only walk/sprint speed when stealing a role.
@@ -145,7 +186,7 @@ impl Motor {
         let encode = |value: f32| (value * 255.).round_ties_even() as u8;
         let prev = encode(*stamina);
         self.regen_time += dt;
-        if self.state == 3 && *stamina > 0. && !self.modifiers.sprint_disabled {
+        if (self.state == 3 || self.pace == Some(3)) && *stamina > 0. && !self.modifiers.sprint_disabled {
             if self.active_time > config.stamina_balance_immunity {
                 *stamina = (*stamina - dt * usage * self.modifiers.usage).clamp(0., 1.);
             }
@@ -153,6 +194,10 @@ impl Motor {
         } else {
             if self.state == 3 {
                 self.state = 2;
+            }
+            if *stamina <= 0. || self.modifiers.sprint_disabled {
+                self.pace = self.pace.map(|s| s.min(2));
+                self.trail.iter_mut().for_each(|p| p.state = p.state.min(2));
             }
             // Cubic Hermite interpolation between the last two regeneration keys.
             let t = ((self.regen_time - cooldown) / ramp).clamp(0., 1.);
@@ -203,6 +248,157 @@ impl Motor {
             self.role == Role::Scp096 && self.modifiers.scp096 == Scp096State::TryingNotToCry;
         self.sinkhole.animating() || self.corpse.active() || crying
     }
+    fn jump_attacks(&self) -> bool {
+        matches!(self.role, Role::Scp939 | Role::Scp953)
+    }
+    /// The position a client sent, and whether it jumped there.
+    pub fn report(&mut self, waypoint: u8, relative: [f32; 3], jump: bool) {
+        self.has_report = true;
+        self.reported.waypoint = waypoint;
+        self.reported.relative = relative;
+        // The attacks of these begin with a jump and look at it before the motor moves.
+        let now = self.jump_attacks();
+        self.jump |= jump && now;
+        let jump = jump && !now;
+        self.jumps |= jump;
+        let close = |p: &&mut Place| p.waypoint == waypoint && (Vector::from(p.relative) - Vector::from(relative)).norm_squared() <= 0.01;
+        if let Some(last) = self.trail.back_mut().filter(close) {
+            last.jump |= jump;
+            return;
+        }
+        if self.trail.len() == TRAIL {
+            self.trail.pop_front();
+            self.next = self.next.map(|i| i.saturating_sub(1));
+        }
+        self.trail.push_back(Place { waypoint, relative, state: self.state, jump });
+    }
+    /// The original always moves straight to the last position it received. Messages that come
+    /// late leave it behind a client that keeps running, and around a corner the straight line
+    /// then ends at the wall until the client is sent back. The way the client took is free, so a
+    /// late motor walks along it instead when something is in between, as fast and with the same
+    /// collisions.
+    fn follow_trail(&mut self, layout: &Layout, pos: [f32; 3], target: [f32; 3], late: bool, dt: f32) {
+        self.aim = None;
+        self.forget_passed(layout, pos);
+        if self.next.is_none() && !late {
+            self.looked = LATE;
+            return;
+        }
+        let place = |i: usize| self.trail.get(i).and_then(|p| p.at(layout));
+        let near = (self.speed() * dt).max(0.1);
+        let far = |p: [f32; 3]| (p[0] - pos[0]).hypot(p[2] - pos[2]) > near;
+        if let Some(next) = self.next {
+            // Where the client fell, the motor has to fall as well.
+            let fell = |p: [f32; 3]| self.grounded && p[1] - pos[1] < -0.3;
+            self.next = (next..self.trail.len()).find(|&i| place(i).is_some_and(|p| far(p) || fell(p)));
+        }
+        self.looked += dt;
+        if self.looked >= LATE {
+            self.looked = 0.;
+            let stood = std::mem::replace(&mut self.stood, pos);
+            let stuck = (stood[0] - pos[0]).hypot(stood[2] - pos[2]) < 0.25 * LATE * self.speed();
+            if let Some(next) = self.next.filter(|_| stuck) {
+                // Something is in the way here as well. Either the client jumped over it and the
+                // motor did not get that far, or it tries the straight line for a while.
+                let above = place(next).is_some_and(|p| p[1] - pos[1] > self.controller()[3]);
+                if above && self.grounded && !self.jump_attacks() {
+                    self.jump = true;
+                    self.looked = -2. * LATE;
+                    self.aim = place(next);
+                } else {
+                    self.looked = -LATE;
+                    self.next = None;
+                }
+                return;
+            }
+            // The body without the feet, which step over what is in their way.
+            let [standing, _, _, step, ..] = self.controller();
+            let (half, radius) = self.body();
+            let height = (2. * half - step - 0.07).max(2. * radius);
+            let body = Capsule::new_y(height / 2. - radius, radius);
+            let top = 2. * half - standing / 2. - 0.05;
+            let center = Vector::from(pos) + Vector::y() * (top - height / 2.);
+            let scratch = &mut self.scratch;
+            let mut free = |way| scratch.sweep(&layout.scene, &body, center, way, 0.).is_none();
+            let way = |p: [f32; 3]| Vector::from(p) - Vector::from(pos);
+            // Neither up the side of a flight of stairs, nor down to another floor. In a jump it
+            // would fall onto what it looks over, so it keeps to the way of the client.
+            let grounded = self.grounded;
+            let mut seen = |p: [f32; 3]| grounded && (-1. ..step).contains(&way(p).y) && free(way(p));
+            if seen(target) {
+                self.next = None;
+                return;
+            }
+            if self.next.is_none() {
+                let last = (0..self.trail.len()).rev().find(|&i| place(i).is_some_and(|p| far(p) && seen(p)));
+                let distance = |i: &usize| place(*i).map_or(f32::MAX, |p| way(p).norm_squared());
+                let nearest = (0..self.trail.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)));
+                // Not back to a place it passed already, only because the client jumped after it.
+                let passed = nearest.filter(|&i| Some(i) > last).and_then(place).is_some_and(|p| {
+                    let way = way(p);
+                    (step..0.9).contains(&way.y) && free(vector![way.x, 0., way.z])
+                });
+                self.next = if passed { nearest } else { last.or(nearest) };
+            }
+        }
+        self.aim = self.next.and_then(place);
+    }
+    /// Drops what comes before the last place the motor is at, also if the client went away from
+    /// there and came back.
+    fn forget_passed(&mut self, layout: &Layout, pos: [f32; 3]) {
+        let from = |p: &Place| p.at(layout).map_or(f32::MAX, |p| (Vector::from(p) - Vector::from(pos)).norm());
+        let Some(here) = self.trail.iter().rposition(|p| from(p) < 0.15) else { return };
+        // A jump right before it is due, the others belong to the way that is cut short.
+        self.jump |= self.trail.drain(..here).any(|p| p.jump && from(&p) < 0.3);
+        self.next = self.next.map(|i| i.saturating_sub(here));
+    }
+    /// A motor can land on an edge that the client slid past, a few centimeters aside, and would
+    /// walk on above it. It gets back down if only its rim is in the way.
+    fn slip_off(&mut self, layout: &Layout, pos: [f32; 3]) -> Option<[f32; 3]> {
+        let aim = self.aim.filter(|_| self.grounded)?;
+        let way = Vector::from(aim) - Vector::from(pos);
+        if way.x.hypot(way.z) > 0.25 || !(-2. ..-0.3).contains(&way.y) {
+            return None;
+        }
+        let (half, radius) = self.body();
+        let core = Capsule::new_y(half - radius, 0.7 * radius);
+        let center = Vector::from(pos) - Vector::y() * (self.controller()[0] * 0.5 - half);
+        self.scratch.sweep(&layout.scene, &core, center, way, 0.).is_none().then_some(aim)
+    }
+    /// The motor jumps where the client did instead of short of it.
+    fn release_jumps(&mut self, layout: &Layout, pos: [f32; 3], target: [f32; 3]) {
+        if !self.jumps {
+            return;
+        }
+        let flat = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
+        let (next, goal) = (self.next.unwrap_or(usize::MAX), self.aim.unwrap_or(target));
+        self.jumps = false;
+        for (i, place) in self.trail.iter_mut().enumerate().filter(|(_, p)| p.jump) {
+            let before = |at| flat(at, pos) > 0.1 && flat(at, goal) < flat(pos, goal);
+            let ahead = place.at(layout).is_some_and(|at| i >= next || before(at));
+            if ahead {
+                self.jumps = true;
+                break;
+            }
+            place.jump = false;
+            self.jump = true;
+        }
+    }
+    /// The original moves at the speed of the last state it received, so a client that sprinted
+    /// while its messages were late and walks now stays ahead, or is even sent back. The motor
+    /// keeps the fastest speed of what it has yet to walk, which costs stamina as usual.
+    fn keep_pace(&mut self) {
+        let speed = |&s: &u8| self.speeds[usize::from(s)] * if s == 3 { self.modifiers.sprint } else { 1. };
+        let states = self.trail.iter().map(|p| p.state).chain([self.pace.unwrap_or(self.speed_state)]);
+        self.pace = states.max_by(|a, b| speed(a).total_cmp(&speed(b)));
+    }
+    fn forget_trail(&mut self) {
+        self.jump |= std::mem::take(&mut self.jumps);
+        self.pace = None;
+        self.trail.clear();
+        self.next = None;
+        self.aim = None;
+    }
     pub fn advance(
         &mut self,
         layout: &Layout,
@@ -224,6 +420,9 @@ impl Motor {
             self.grace_age = 0.;
         }
         let locked = locked && self.grace_age > 0.1;
+        if self.noclip || self.recent_noclip > 0. {
+            self.forget_trail();
+        }
         if self.noclip {
             self.recent_noclip = 2.5;
             self.immunity = self.settings.fall.immunity_time;
@@ -253,7 +452,31 @@ impl Motor {
         let before = *pos;
         // Scp096Motor only replaces DesiredMove on the local client.
         let destination = if locked { before } else { target };
+        if locked {
+            self.forget_trail();
+        }
+        let gap = |pos: [f32; 3]| (target[0] - pos[0]).hypot(target[2] - pos[2]);
+        // It can also stand on an edge that the client fell off, right above it.
+        let above = |motor: &Self, pos: [f32; 3]| motor.grounded && pos[1] - target[1] > 1.;
+        let late = !locked && (gap(before) > LATE * self.speed() || above(self, before));
+        if late {
+            self.keep_pace();
+        }
+        self.follow_trail(layout, before, target, late, dt);
+        self.release_jumps(layout, before, target);
+        if let Some(below) = self.slip_off(layout, before) {
+            *pos = below;
+        }
         let rejected = self.step(&layout.scene, pos, destination, dt);
+        // A correction comes only once the gap is wide, far from what caused it.
+        let gap = gap(*pos);
+        if gap < 0.03 && !above(self, *pos) {
+            self.forget_trail();
+        }
+        if self.behind != (gap > if self.behind { 0.5 } else { 1. }) {
+            self.behind = !self.behind;
+            tracing::debug!(target: "fpc", id, behind = self.behind, ?before, after = ?*pos, ?target, "player held back");
+        }
 
         // DesiredMove validates before Move, so a correction during a fall
         // refers to the pre-move pose. Movement locks bypass the cooldown.
@@ -284,6 +507,7 @@ impl Motor {
     pub(super) fn override_position(&mut self, mut point: SpawnPoint) {
         self.correction = 0.4;
         self.has_report = false;
+        self.forget_trail();
         point.relative = point.relative.map(|v| (v * 256.) as i16 as f32 / 256.);
         self.reported = point;
         self.look[0] = point.horizontal();
@@ -335,6 +559,7 @@ impl Motor {
             return self.drive.forward;
         }
         let m = self.modifiers;
+        let state = self.pace.unwrap_or(self.speed_state);
         let base = if self.role == Role::Scp096 {
             match m.scp096 {
                 Scp096State::Charging => 18.5,
@@ -342,10 +567,10 @@ impl Motor {
                 Scp096State::Enraged => 7.5,
                 Scp096State::Calm | Scp096State::PryingGate | Scp096State::TryingNotToCry => 4.2,
             }
-        } else if self.speed_state == 3 {
+        } else if state == 3 {
             self.speeds[3] * m.sprint
         } else {
-            self.speeds[self.speed_state as usize]
+            self.speeds[state as usize]
         };
         ((base + (self.speeds[0] - base) * self.crouch) * m.speed)
             .abs()
@@ -417,6 +642,7 @@ impl Motor {
         } else {
             None
         };
+        let delta = self.aim.map_or(delta, |aim| Vector::from(aim) - Vector::from(*pos));
         if distance >= 0.03 && rejected.is_none() {
             let mut dir = vector![delta.x, 0., delta.z];
             if let Some(hit) = self.scratch.sweep(
@@ -643,6 +869,125 @@ mod tests {
         m.reported.relative[0] = 70.;
         assert!(m.advance(&map, &mut pos, 0.05, 1).is_none());
         assert_eq!(pos, map.absolute(32, m.reported.relative).unwrap());
+    }
+    /// Sends the positions of a client to a motor on a floor with a wall, 18 of them at once at
+    /// every moment of the way, and expects it to keep up.
+    fn follows_late(wall: ([f32; 3], [f32; 3]), way: &[([f32; 3], bool)]) {
+        let map = walled(wall);
+        let start = map.absolute(32, [0.; 3]).unwrap();
+        let end = way.last().unwrap().0;
+        for first in 1..way.len() - 18 {
+            let mut m = human();
+            m.reported.waypoint = 32;
+            let mut pos = std::array::from_fn(|i| start[i] + way[0].0[i]);
+            for t in 0..way.len() + 60 {
+                if !(first..first + 18).contains(&t) {
+                    let from = if t == first + 18 { first } else { t };
+                    for &(p, jump) in way.iter().take(t + 1).skip(from) {
+                        m.state = 3;
+                        m.report(32, p, jump);
+                    }
+                }
+                let back = m.advance(&map, &mut pos, 1. / 60., 1);
+                assert!(back.is_none(), "late from {first} on: sent back at {t}");
+            }
+            let gap = (pos[0] - start[0] - end[0]).hypot(pos[2] - start[2] - end[2]);
+            let above = pos[1] - start[1] - end[1];
+            assert!(gap < 0.1 && above.abs() < 0.1, "late from {first} on: {gap} m behind and {above} m above");
+        }
+    }
+    fn walled((center, half): ([f32; 3], [f32; 3])) -> Layout {
+        let mut map = Layout::generate(1);
+        let start = map.absolute(32, [0.; 3]).unwrap();
+        for (center, half) in [([0., -1.46, 0.], [50., 0.5, 50.]), (center, half)] {
+            map.scene.colliders.insert(
+                ColliderBuilder::cuboid(half[0], half[1], half[2])
+                    .translation(std::array::from_fn::<_, 3, _>(|i| start[i] + center[i]).into())
+                    .user_data(2),
+            );
+        }
+        map.scene.queries.update(&map.scene.colliders);
+        map
+    }
+    /// The straight line to a client that ran around the end of a wall ends at the wall, but the
+    /// way it took does not.
+    #[test]
+    fn a_late_message_does_not_leave_players_behind_a_corner() {
+        let mut way = vec![([-2f32, 0., -0.65], false)];
+        for to in [[0.45f32, -0.65], [0.45, 0.65], [-6., 0.65]] {
+            let from = way.last().unwrap().0;
+            let steps = ((to[0] - from[0]).hypot(to[1] - from[2]) * 60. / 5.4) as usize;
+            let part = |i: usize, a: f32, b: f32| a + (b - a) * i as f32 / steps as f32;
+            way.extend((1..=steps).map(|i| ([part(i, from[0], to[0]), 0., part(i, from[2], to[1])], false)));
+        }
+        follows_late(([-10., 0., 0.], [10., 3., 0.2]), &way);
+    }
+    /// Where a client goes with the direction and the jumps of `keys`.
+    fn client(map: &Layout, from: [f32; 3], keys: impl Fn([f32; 3]) -> ([f32; 2], bool), done: impl Fn([f32; 3]) -> bool) -> Vec<([f32; 3], bool)> {
+        let start = map.absolute(32, [0.; 3]).unwrap();
+        let mut m = human();
+        let mut pos: [f32; 3] = std::array::from_fn(|i| start[i] + from[i]);
+        let mut way = vec![(from, false)];
+        while !done(way.last().unwrap().0) {
+            assert!(way.len() < 200, "the client got stuck at {:?}", way.last());
+            let p = way.last().unwrap().0;
+            let (dir, jump) = keys(p);
+            m.state = 3;
+            m.jump = jump && m.grounded;
+            let jump = m.jump;
+            m.reported = SpawnPoint { waypoint: 32, relative: [p[0] + 0.4 * dir[0], p[1], p[2] + 0.4 * dir[1]], ..m.reported };
+            m.advance(map, &mut pos, 1. / 60., 1);
+            way.push((std::array::from_fn(|i| pos[i] - start[i]), jump));
+        }
+        way
+    }
+    /// A jump that takes effect when its late message arrives ends short of what the client
+    /// jumped over.
+    #[test]
+    fn a_late_message_does_not_make_players_jump_too_early() {
+        let wall = ([0., -0.76, 0.], [0.1, 0.2, 5.]);
+        let jump = |p: [f32; 3]| ([1., 0.], (-0.9..0.).contains(&p[0]));
+        follows_late(wall, &client(&walled(wall), [-3., 0., 0.], jump, |p| p[0] > 5.));
+    }
+    /// The straight line to a client that fell off a ledge and went on below it stays on the
+    /// ledge.
+    #[test]
+    fn a_late_message_does_not_leave_players_on_a_ledge() {
+        let ledge = ([0., 1.94, 0.], [5., 0.1, 2.]);
+        let keys = |p: [f32; 3]| ([0., if p[1] > 1. { 1. } else { -1. }], false);
+        follows_late(ledge, &client(&walled(ledge), [0., 3., -0.5], keys, |p| p[2] < -4.));
+    }
+    /// The original would go on at the speed of the last message and send a client back that
+    /// sneaks after a sprint. The way is still sprinted, and only with stamina.
+    #[test]
+    fn a_late_message_does_not_slow_sprinters_down() {
+        let map = walled(([0., 50., 0.], [1.; 3]));
+        let start = map.absolute(32, [0.; 3]).unwrap();
+        for mut stamina in [1f32, 0.] {
+            let rested = stamina > 0.;
+            let mut m = human();
+            m.age(60., true);
+            m.reported.waypoint = 32;
+            let (mut pos, mut x) = (start, 0.);
+            for tick in 0..120 {
+                let state = |tick| if tick < 30 { 3u8 } else { 1 };
+                x += m.speeds[usize::from(state(tick))] / 60.;
+                // Half a second of messages comes at once.
+                if tick >= 30 {
+                    for i in if tick == 30 { 0..=30 } else { 30..=30 } {
+                        m.state = state(i);
+                        m.report(32, [x * (i + 1) as f32 / 31., 0., 0.], false);
+                    }
+                }
+                m.update_stamina(&Default::default(), 1. / 60., &mut stamina);
+                let before = pos;
+                assert!(m.advance(&map, &mut pos, 1. / 60., 1).is_none(), "sent back at {tick}");
+                let speed = (pos[0] - before[0]) * 60.;
+                assert!(rested || speed < m.speeds[2] + 0.01, "{speed} m/s without stamina");
+            }
+            assert!(!rested || (pos[0] - start[0] - x).abs() < 0.05, "{} of {x} m", pos[0] - start[0]);
+            assert!(!rested || stamina < 1.);
+        }
     }
     #[test]
     fn inventory_effects_and_role_speeds() {

@@ -279,6 +279,19 @@ impl Body {
             lifted: Vec::new(),
         }
     }
+    fn of(asset: u32, kind: ItemType, weight: f32, position: [f32; 3], rotation: [f32; 4]) -> Self {
+        let mut body = Body::new(position.into(), quaternion(rotation));
+        // FirearmPickup uses an item-specific world model on a shared prefab.
+        body.collider_id = if template(kind).is_some_and(|t| t.firearm.is_some()) {
+            -(kind as i64)
+        } else {
+            asset.into()
+        };
+        body.prefab_physics(asset);
+        body.opens_doors = template(kind).is_some_and(|t| t.open_doors);
+        body.mass = weight.max(MIN_WEIGHT);
+        body
+    }
     /// BodyArmorPickup.Start of an armor dropped by a hub facing `yaw`.
     pub(super) fn drop_armor(&mut self, yaw: f32) {
         let axis = |v: Vector<f32>, degrees: f32| UnitQuaternion::new(v * degrees.to_radians());
@@ -379,6 +392,10 @@ fn step(scene: &crate::layout::geometry::Scene, bodies: &mut HashMap<u32, Body>,
     rigs.pull(&mut simulation);
 }
 
+/// Marks the keys of items that aren't spawned, which have no netId yet. The simulation uses the
+/// highest bit for ragdolls.
+pub(super) const WAITING: u32 = 1 << 30;
+
 fn is_armor(kind: ItemType) -> bool {
     template(kind).is_some_and(|t| t.category == super::CATEGORY_ARMOR)
 }
@@ -386,6 +403,9 @@ fn is_armor(kind: ItemType) -> bool {
 #[derive(Default)]
 pub(crate) struct Pickups {
     pub bodies: HashMap<u32, Body>,
+    /// Items in chambers that nobody opened yet. The original instantiates them with the map and
+    /// only spawns them at the first opening, when they already came to rest.
+    pub(super) waiting: HashMap<u32, Body>,
     /// ScpItemPickupObjective.BlacklistedItems, reset with the round.
     pub blacklisted: crate::HashSet<u16>,
     pub(super) scratch: Scratch,
@@ -457,16 +477,7 @@ impl World {
         setup: impl FnOnce(&mut Extra),
     ) -> Option<u32> {
         let (meta, class, name) = crate::death::prefab_info(asset)?;
-        let mut body = Body::new(position.into(), quaternion(rotation));
-        // FirearmPickup uses an item-specific world model on a shared prefab.
-        body.collider_id = if template(info.kind).is_some_and(|t| t.firearm.is_some()) {
-            -(info.kind as i64)
-        } else {
-            asset.into()
-        };
-        body.prefab_physics(asset);
-        body.opens_doors = template(info.kind).is_some_and(|t| t.open_doors);
-        body.mass = info.weight.max(MIN_WEIGHT);
+        let mut body = Body::of(asset, info.kind, info.weight, position, rotation);
         // PickupStandardPhysics constructor: ServerSetSyncData before spawning,
         // which leaves the waypoint unset (_ignoreWaypoint).
         let mut w = NetworkWriter::new();
@@ -502,6 +513,29 @@ impl World {
         self.scp_pickup_spawned(srv, net, info.kind);
         tell!(self, srv, PickupCreated { pickup: sl_plugin::api::Pickup(net), kind: info.kind });
         Some(net)
+    }
+
+    /// Lets an item come to rest that no client knows yet.
+    pub(super) fn settle_unspawned(&mut self, created: u16, kind: ItemType, position: [f32; 3], rotation: [f32; 4]) {
+        let Some((asset, t)) = template(kind).and_then(|t| Some((t.pickup?, t))) else {
+            return;
+        };
+        let mut body = Body::of(asset, kind, t.weight, position, rotation);
+        body.frozen = !self.layout.unfrozen();
+        self.inventory.pickups.waiting.insert(WAITING | u32::from(created), body);
+    }
+    /// Where the item came to rest, and whether it still moves.
+    pub(super) fn take_unspawned(&mut self, created: u16) -> Option<([f32; 3], [f32; 4], bool)> {
+        let body = self.inventory.pickups.waiting.remove(&(WAITING | u32::from(created)))?;
+        Some((body.position.into(), components(&body.rotation), !body.sleeping))
+    }
+    /// SpawnablesDistributorBase.BodiesToUnfreeze.
+    pub(crate) fn unfreeze_pickups(&mut self) {
+        let pickups = &mut self.inventory.pickups;
+        for body in pickups.bodies.values_mut().chain(pickups.waiting.values_mut()).filter(|b| b.frozen) {
+            body.frozen = false;
+            body.wake();
+        }
     }
 
     /// The pickup prefab of an item with its default root rotation.
@@ -652,7 +686,9 @@ impl World {
 
     /// Rigidbody simulation at the fixed step, then PickupStandardPhysics.UpdateServer.
     pub(crate) fn update_pickups(&mut self, srv: &mut Server, dt: f32) {
-        if self.inventory.pickups.bodies.is_empty() && self.deaths.rigs.is_empty() {
+        let pickups = &mut self.inventory.pickups;
+        let settling = pickups.waiting.values().any(|b| !b.frozen && !b.sleeping);
+        if pickups.bodies.is_empty() && self.deaths.rigs.is_empty() && !settling {
             return;
         }
         // The flyby projectiles are kinematic and have no colliders.
@@ -671,11 +707,20 @@ impl World {
             }
         }
         pickups.remainder += dt;
+        // Only the simulation knows the items that aren't spawned.
+        let spawned = nets.len();
+        if settling {
+            nets.extend(pickups.waiting.keys());
+            nets[spawned..].sort_unstable();
+            pickups.bodies.extend(pickups.waiting.drain());
+        }
         while self.inventory.pickups.remainder >= PHYSICS_STEP {
             self.inventory.pickups.remainder -= PHYSICS_STEP;
             step(&self.layout.scene, &mut self.inventory.pickups.bodies, &nets, &mut self.deaths.rigs);
             self.lift_from_armor(&nets);
         }
+        let pickups = &mut self.inventory.pickups;
+        pickups.waiting.extend(nets.drain(spawned..).filter_map(|net| pickups.bodies.remove_entry(&net)));
         for &net in &nets {
             let body = self.inventory.pickups.bodies.get_mut(&net).unwrap();
             // BodyArmorPickup.Update.

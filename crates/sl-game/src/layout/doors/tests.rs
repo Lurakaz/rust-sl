@@ -920,3 +920,36 @@ async fn crush_players_disables_the_crusher() {
     assert!(l.world.doors.exact(i) < 0.035);
     assert_eq!(role(&l, a), Role::ClassD);
 }
+
+/// The garage door between the break room of Gate B and the surface, whose lowest panel ends at
+/// these heights in the original.
+#[tokio::test]
+async fn garage_doors_move_like_the_original() {
+    let mut l = Lobby::new(1, Default::default()).await;
+    l.world.generate_layout(&mut l.server, 1);
+    for _ in 0..240 {
+        l.world.update_doors(DT);
+    }
+    let i = l.world.doors.list.iter().position(|d| (d.position.x + 6.7677).abs() < 0.01 && (d.position.z - 5.537).abs() < 0.01).unwrap();
+    let bottom = |l: &Lobby| {
+        let d = &l.world.doors.list[i];
+        let (instance, _) = d.driver.posed().unwrap();
+        let scene = &l.world.layout.scene;
+        let leaves = scene.rigged(&super::super::geometry::slot(instance, &d.root));
+        leaves.map(|h| scene.colliders[h].compute_aabb().mins.y).fold(f32::MAX, f32::min)
+    };
+    let mut run = |open: bool| -> Vec<f32> {
+        l.world.door_set_target(i, open);
+        (0..(6. / DT) as usize).map(|_| { l.world.update_doors(DT); bottom(&l) }).collect()
+    };
+    // It lifts from 302.85 to 305.04 within two seconds, while a player is about to run through.
+    let opening = run(true);
+    let reaches = |height: f32| opening.iter().position(|&y| y >= height).unwrap() as f32 * DT;
+    let took = reaches(305.04) - reaches(302.85);
+    assert!((took - 2.).abs() < 0.2, "{took}");
+    let closing = run(false);
+    for (time, height) in [(4.034, 302.744), (4.25, 302.70), (4.5, 302.64), (5., 302.62)] {
+        let y = closing[(time / DT) as usize - 1];
+        assert!((y - height).abs() < 0.02, "{time} s: {y}, not {height}");
+    }
+}

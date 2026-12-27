@@ -114,10 +114,7 @@ impl World {
             }
         } else if elapsed > settings.unfreeze {
             self.layout.structures.unfrozen = true;
-            for body in self.inventory.pickups.bodies.values_mut().filter(|b| b.frozen) {
-                body.frozen = false;
-                body.wake();
-            }
+            self.unfreeze_pickups();
         }
     }
 

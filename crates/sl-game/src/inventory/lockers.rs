@@ -449,6 +449,8 @@ impl World {
             }
             let item = ToSpawn { kind, created: serial, point, ammo };
             if first {
+                let (position, rotation) = components(&point.0);
+                self.settle_unspawned(serial, kind, position, rotation);
                 self.inventory.lockers.list[l].chambers[c].to_spawn.push(item);
             } else if let Some(net) = self.spawn_locker_pickup(srv, item, point.0, true) {
                 self.inventory.lockers.list[l].chambers[c].content.push((net, point.1));
@@ -515,9 +517,12 @@ impl World {
         }
         for item in to_spawn {
             let (rest, bone) = item.point;
-            let mover = self.inventory.lockers.list[l].chambers[c].mover.as_ref();
-            let carried = bone.and_then(|b| Some(mover?.delta(None, b))).unwrap_or_else(Pose::identity);
-            if let Some(net) = self.spawn_locker_pickup(srv, item, carried * rest, false) {
+            let settled = self.take_unspawned(item.created);
+            let at = settled.map_or(rest, |(position, rotation, _)| pose(position, rotation));
+            if let Some(net) = self.spawn_locker_pickup(srv, item, at, false) {
+                if let (Some((.., false)), Some(body)) = (settled, self.inventory.pickups.bodies.get_mut(&net)) {
+                    body.sleeping = true;
+                }
                 self.inventory.lockers.list[l].chambers[c].content.push((net, bone));
             }
         }
@@ -942,6 +947,48 @@ mod tests {
             // LCZ medkit cabinets hold their spawnpoints up to 0.4 m over the shelf.
             assert!(body.sleeping && (body.position - at).norm() < 0.6, "{kind:?} {at:?} {:?}", body.position);
         }
+    }
+
+    /// Several grenades or ammo boxes share a spawnpoint of the small chambers. They push each
+    /// other apart before anybody sees them, and appear where they came to rest when the chamber
+    /// opens. Only then do those fall that leaned on its door.
+    #[tokio::test]
+    async fn contents_come_to_rest_before_the_first_opening() {
+        let mut l = placed().await;
+        let spawned = l.world.inventory.pickups.bodies.len();
+        l.world.layout.expire_structures();
+        l.world.update_structures(&mut l.server);
+        let mut wait = |seconds: usize| {
+            for _ in 0..50 * seconds {
+                l.world.update_pickups(&mut l.server, 0.02);
+            }
+            l.world.inventory.pickups.waiting.iter().map(|(&key, b)| (key, b.position)).collect::<HashMap<_, _>>()
+        };
+        let (before, rest) = (wait(10), wait(1));
+        // Some flashlights keep wobbling on their shelf.
+        for (key, at) in &rest {
+            assert!((at - before[key]).norm() < 0.05, "{at:?} still moves");
+        }
+        assert_eq!(l.world.inventory.pickups.bodies.len(), spawned);
+        let (mut opened, mut shared) = (0, 0);
+        for i in 0..l.world.inventory.lockers.list.len() {
+            for c in 0..l.world.inventory.lockers.list[i].chambers.len() {
+                let keys: Vec<_> = l.world.inventory.lockers.list[i].chambers[c].to_spawn.iter().map(|t| super::super::pickups::WAITING | u32::from(t.created)).collect();
+                l.world.chamber_set_door(&mut l.server, i, c, true);
+                let content = &l.world.inventory.lockers.list[i].chambers[c].content;
+                if keys.is_empty() {
+                    continue;
+                }
+                assert_eq!(content.len(), keys.len());
+                for key in &keys {
+                    let there = |(net, _): &Content| (l.world.inventory.pickups.bodies[net].position - rest[key]).norm() < 0.001;
+                    assert!(content.iter().any(there), "locker {i} chamber {c}: nothing at {:?}", rest[key]);
+                }
+                opened += 1;
+                shared += usize::from(keys.len() > 2);
+            }
+        }
+        assert!(opened > 10 && shared > 3, "{opened} {shared}");
     }
 
     #[tokio::test]

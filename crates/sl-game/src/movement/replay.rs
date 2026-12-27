@@ -543,6 +543,8 @@ struct Client {
     wire: std::collections::VecDeque<(f32, Vec<u8>)>,
     now: f32,
     frame: usize,
+    /// How long the wire stalls now and then.
+    stall: f32,
 }
 
 impl Client {
@@ -561,6 +563,7 @@ impl Client {
             wire: Default::default(),
             now: 0.,
             frame: 0,
+            stall: 0.1,
         }
     }
     /// One client Update with the keys held towards `dir`.
@@ -582,8 +585,8 @@ impl Client {
         m.reported = layout.relative(far, 0.).unwrap();
         m.advance(layout, &mut self.pos, dt, self.id);
         let body = client_message(layout.relative(self.pos, 0.).unwrap(), m.state, jumped);
-        // 40 ms with jitter, and a 100 ms head-of-line stall now and then.
-        let latency = [0.040, 0.046, 0.038, 0.061, 0.043][self.frame % 5] + if self.frame.is_multiple_of(97) { 0.1 } else { 0. };
+        // 40 ms with jitter, and a head-of-line stall now and then.
+        let latency = [0.040, 0.046, 0.038, 0.061, 0.043][self.frame % 5] + if self.frame.is_multiple_of(97) { self.stall } else { 0. };
         let last = self.wire.back().map_or(0., |p| p.0);
         self.wire.push_back((last.max(self.now + latency), body));
     }
@@ -607,7 +610,7 @@ fn next(seed: &mut u32) -> u32 {
 
 /// Walks, sprints, sneaks and jumps through doors of the facility, over its
 /// stairs, ramps, props and ledges, bumping into whatever is in the way.
-async fn walk_the_facility(doors: impl Iterator<Item = usize>, seed: u32, allowed: usize) {
+async fn walk_the_facility(doors: impl Iterator<Item = usize>, seed: u32, stall: f32, allowed: usize) {
     const DT: f32 = 1. / 60.;
     let mut l = crate::test_support::Lobby::new(1, sl_config::GameConfig { spawn_protect_enabled: false, ..Default::default() }).await;
     l.world.generate_layout(&mut l.server, 1);
@@ -625,7 +628,17 @@ async fn walk_the_facility(doors: impl Iterator<Item = usize>, seed: u32, allowe
             l.world.update_doors(DT);
         }
         let doors = l.world.doors_in_room(room);
-        let mut c = Client::spawn(&mut l, id, role, [at[0], at[1] + 1.1, at[2]]);
+        // The middle of some doors is inside a wall, which would push the two ends apart.
+        let [height, radius, ..] = crate::layout::settings(role).unwrap().controller();
+        let forward = l.world.doors.list[start].forward;
+        let free = |p: &[f32; 3]| {
+            let end = |side: f32| [p[0], p[1] + side * (height * 0.5 - radius), p[2]];
+            !l.world.layout.scene.check_capsule(end(1.), end(-1.), radius)
+        };
+        let spots = [0., 1., -1.].map(|away| [at[0] + away * forward.x, at[1] + 1.1, at[2] + away * forward.z]);
+        let Some(spot) = spots.into_iter().find(free) else { continue };
+        let mut c = Client::spawn(&mut l, id, role, spot);
+        c.stall = stall;
         let mut goal = l.world.layout.room_info(room).1;
         let (mut detour, mut turn, mut now) = (0, [0f32; 2], 0.);
         for tick in 0..360 {
@@ -683,13 +696,20 @@ async fn walk_the_facility(doors: impl Iterator<Item = usize>, seed: u32, allowe
         }
     }
     eprintln!("{jumps} jumps, {crossed} doors reached, climbed {climbed} m, walked {walked} m");
-    assert!(jumps > 100 && crossed > 50 && climbed > 5. && walked > 1000.);
     assert!(failures.len() <= allowed, "{} corrected:\n{}", failures.len(), failures.join("\n"));
+    assert!(jumps > 100 && crossed > 50 && climbed > 5. && walked > 1000.);
 }
 
 #[tokio::test]
 async fn walking_through_doors_and_stairs_is_never_corrected() {
-    walk_the_facility((0..).step_by(6), 7, 0).await;
+    walk_the_facility((0..).step_by(4), 7, 0.1, 0).await;
+}
+
+/// The original sends players back here, because it goes straight to them around corners and
+/// jumps before they do.
+#[tokio::test]
+async fn late_messages_do_not_send_players_back() {
+    walk_the_facility((2..).step_by(4), 7, 0.3, 0).await;
 }
 
 /// The capsule follows its client in a straight line, so in several kilometres
@@ -698,7 +718,7 @@ async fn walking_through_doors_and_stairs_is_never_corrected() {
 #[tokio::test]
 #[ignore = "takes minutes without optimizations"]
 async fn walking_through_every_door_is_hardly_ever_corrected() {
-    walk_the_facility(0.., 7, 1).await;
+    walk_the_facility(0.., 7, 0.1, 1).await;
 }
 
 /// Paces and jumps inside every lift, both ways, doors included.

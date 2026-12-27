@@ -20,6 +20,10 @@ and publishes the result to each observer. Rust paths below are relative to
 
 - Look-at and hand IK use an in-house solver, because Unity's is closed source.
 - Interrupted transitions, `FeetStabilizer` and SCP-096's roller-gate prying are approximate.
+- When the messages of a client come late and something is in the way, `movement/motor.rs` walks
+  along the positions it sent and jumps where it jumped, at the fastest speed the client had on the
+  way. The original always goes straight to the last position at the last speed, so it stays behind
+  at corners, on ledges and after a sprint, and sends the player back.
 
 ## Still to verify against the client
 

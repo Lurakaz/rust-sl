@@ -709,10 +709,11 @@ impl World {
         gun.code(self, srv);
     }
 
-    /// SpawnPickup gives the pickup of a map gun another serial, which loses the state of
-    /// OnDistributed in the C#. Here it moves along, so that they keep their attachments and
-    /// ammunition. Only a flashlight stays off until somebody takes the gun: in the C# no map gun
-    /// has one, and it glares in the small chambers of a locker.
+    /// SpawnPickup draws another serial for a map gun. The C# drops it again, because
+    /// PickupSyncInfo.Equals ignores the serial. Here the state of OnDistributed moves to it, so
+    /// that the guns keep their attachments and ammunition as well. Only a flashlight stays off
+    /// until somebody takes the gun, unlike in the C#, because it glares in the small chambers of
+    /// a locker.
     pub(super) fn rename_map_gun(&mut self, srv: &mut Server, from: u16, to: u16) {
         self.inventory.guns.rekey(from, to);
         let Some(gun) = self.inventory.guns.by_serial.get_mut(&to) else { return };

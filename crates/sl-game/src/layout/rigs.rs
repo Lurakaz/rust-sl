@@ -359,6 +359,8 @@ pub(crate) struct Roller {
     /// SmoothBoolean ToggleOnDuration, ToggleOffDuration and its progress.
     durations: [f32; 2],
     target: bool,
+    /// CurrentState, which keeps the old state until a transition ends.
+    current: bool,
     progress: f32,
     playing: bool,
     /// _remainingPryDuration.
@@ -372,6 +374,7 @@ impl Roller {
             durations,
             // SmoothBoolean.Reset with DefaultValue false.
             target: false,
+            current: false,
             progress: durations[1],
             playing: false,
             pry: 0.,
@@ -413,7 +416,11 @@ impl Roller {
         if !self.playing {
             return false;
         }
+        let moving = self.progress < self.duration();
         self.progress += dt;
+        if moving && self.progress >= self.duration() {
+            self.current = self.target;
+        }
         if self.pry > 0. {
             self.pry -= dt;
         } else if self.progress >= self.duration() {
@@ -423,7 +430,9 @@ impl Roller {
     }
     /// EvaluateStateFromAnimations.
     fn state(&self) -> f32 {
-        let state = evaluate(self.curve(usize::from(!self.target)), self.exact());
+        // The original picks the curve with CurrentState, so a door that opens
+        // follows _closeAnimation and one that closes follows _openAnimation.
+        let state = evaluate(self.curve(usize::from(!self.current)), self.exact());
         if self.pry <= 0. {
             return state;
         }

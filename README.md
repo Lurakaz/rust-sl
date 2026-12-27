@@ -10,7 +10,9 @@
   <img alt="Made in Brazil" src="https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009C3B?style=flat-square&labelColor=FFDF00">
 </p>
 
-**rust-sl** is a from-scratch reimplementation of the **SCP: Secret Laboratory** dedicated
+# rust-sl: an SCP: Secret Laboratory server in Rust
+
+**rust-sl** is a from-scratch reimplementation of the **SCP: Secret Laboratory** (SCP:SL) dedicated
 server in Rust. It speaks the same wire protocol as the official server (LiteNetLib transport,
 Mirror messages, central authentication), so the **unmodified game client** connects to it as
 if it were the real thing.
