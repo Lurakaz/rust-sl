@@ -638,7 +638,7 @@ fn the_sdk_has_the_version_of_the_server() {
         ("sdk/csharp/Example/Example.csproj", format!("RustSL.Plugin/{version}")),
         ("sdk/csharp/Template/MyPlugin.csproj", format!("RustSL.Plugin/{version}")),
         ("docs/PLUGINS-CSHARP.md", format!("RustSL.Plugin/{version}")),
-        ("README.md", format!("badge/release-v{version}-")),
+        ("assets/badges/release.svg", format!("release: v{version}")),
     ] {
         assert!(std::fs::read_to_string(root.join(path)).unwrap().contains(&text), "{path} has another version");
     }

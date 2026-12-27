@@ -3,11 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rustsl-labs/rust-sl/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v1.5.0-E8622C?style=flat"></a>
+  <a href="https://github.com/rustsl-labs/rust-sl/releases/latest"><img alt="Latest release" src="assets/badges/release.svg"></a>
   <a href="https://github.com/rustsl-labs/rust-sl/actions/workflows/release.yml"><img alt="Release build" src="https://github.com/rustsl-labs/rust-sl/actions/workflows/release.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: CC BY-NC-SA 4.0" src="https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-2B2F36?style=flat"></a>
-  <img alt="SCP:SL 15.0" src="https://img.shields.io/badge/SCP%3ASL-15.0-2B2F36?style=flat">
-  <img alt="Made in Brazil" src="https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009C3B?style=flat&labelColor=FFDF00">
+  <a href="LICENSE"><img alt="License: CC BY-NC-SA 4.0" src="assets/badges/license.svg"></a>
+  <img alt="SCP:SL 15.0" src="assets/badges/scpsl.svg">
+  <img alt="Made in Brazil" src="assets/badges/made-in-brazil.svg">
 </p>
 
 # rust-sl: an SCP: Secret Laboratory server in Rust
