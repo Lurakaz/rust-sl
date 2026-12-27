@@ -1,1 +1,4 @@
 /target
+/sdk/csharp/packages/
+/sdk/csharp/**/bin/
+/sdk/csharp/**/obj/

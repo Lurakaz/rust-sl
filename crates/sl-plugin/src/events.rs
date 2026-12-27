@@ -77,6 +77,12 @@ macro_rules! events {
         /// The number and the name of every event.
         #[doc(hidden)]
         pub const EVENTS: &[(u32, &str)] = &[$(($name::ID, $name::NAME)),*];
+        /// Reads an event and writes it again. For the tests of the API in other languages.
+        #[doc(hidden)]
+        pub fn canonical_event(index: usize, data: &[u8]) -> Option<Vec<u8>> {
+            const READ: &[fn(&[u8]) -> postcard::Result<Vec<u8>>] = &[$(|data| canonical_as::<$name>(data)),*];
+            READ.get(index)?(data).ok()
+        }
         /// Which events of [`EVENTS`] can be cancelled.
         #[doc(hidden)]
         pub const CANCELLABLE: &[bool] = &[$(cancellable!($kind)),*];

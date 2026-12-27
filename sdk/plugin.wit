@@ -1,0 +1,10 @@
+package rustsl:plugin@1.0.0;
+
+/// A plugin of rust-sl. The bytes are the ones native plugins exchange with the server, in the
+/// postcard format: see crates/sl-plugin/src/abi.rs.
+world plugin {
+  /// Asks the server something or tells it to do something. None if it does not know the call.
+  import request: func(id: u32, args: list<u8>) -> option<list<u8>>;
+  /// Runs an operation of the plugin. An error goes to the log and the plugin goes on.
+  export run: func(op: u32, index: u32, data: list<u8>) -> result<list<u8>, string>;
+}

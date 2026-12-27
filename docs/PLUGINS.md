@@ -1,11 +1,18 @@
 # Plugins
 
-rust-sl loads plugins written in Rust. A plugin is a native library (`.dll` on Windows, `.so` on
-Linux) that runs inside the server, so it needs no .NET runtime and costs about as much as the
-same code in the server would. LabAPI and EXILED plugins are .NET assemblies and do not load.
+rust-sl loads two kinds of plugins:
+
+- **In Rust.** A native library (`.dll` on Windows, `.so` on Linux) that runs inside the server and
+  costs about as much as the same code in the server would. This page tells how to write one.
+- **In C#**, or another language that compiles to WebAssembly (`.wasm`). One file runs everywhere.
+  This is experimental, and [PLUGINS-CSHARP.md](PLUGINS-CSHARP.md) tells how to write one.
+
+Neither needs .NET on the server. LabAPI and EXILED plugins are made for the official server and do
+not load.
 
 > [!WARNING]
-> A plugin is a program with every right the server has. Only install the ones you trust.
+> A native plugin is a program with every right the server has. One in WebAssembly only reaches its
+> own folders and the web, but it can do everything in the game. Only install the ones you trust.
 
 ## Installing
 
@@ -21,7 +28,7 @@ Everything is in the `RustSL` folder of the server's data folder
 | `data/<port>/<plugin>/` | files the plugin saves |
 
 `plugins` in the server console or the Remote Admin panel lists what is loaded, with the time each
-plugin takes per frame. `plugins reload` stops all plugins and loads the libraries that are in the
+plugin takes per frame. `plugins reload` stops all plugins and loads the ones that are in the
 folders now; the old files can be replaced while the server runs.
 
 `permissions.toml` uses the groups of `config_remoteadmin.txt`:
@@ -106,6 +113,14 @@ sl_plugin::export_plugin!(Greeter);
 `cargo build --release` leaves the library in `target/release`. Copy it to a `plugins` folder and
 start the server. [`plugins/example`](../plugins/example/src/lib.rs) is a longer one, with a
 command, a timer, a menu and kill streaks.
+
+On Windows, put this in `.cargo/config.toml` of your plugin. Without it the `.dll` only loads where
+the Visual C++ Redistributable is installed, and a fresh Windows Server does not have it:
+
+```toml
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+```
 
 `cargo doc -p sl-plugin --open` shows every event, function and type.
 

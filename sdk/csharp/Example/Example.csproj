@@ -1,0 +1,7 @@
+<Project Sdk="RustSL.Plugin/1.5.0">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Authors>rust-sl</Authors>
+    <Description>Shows what plugins can do</Description>
+  </PropertyGroup>
+</Project>

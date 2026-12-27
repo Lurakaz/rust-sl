@@ -88,8 +88,8 @@ updates were rejected or corrected.
 
 ## Plugins
 
-Plugins are native libraries written in Rust. They run inside the server, without .NET, and use
-safe code only:
+Plugins are written in Rust, or in C# (experimental), and the server needs no .NET for either.
+In Rust they are native libraries that run inside the server and use safe code only:
 
 ```rust
 fn enable(config: Config, hooks: &mut Hooks<Self>) -> Result<Self> {
@@ -106,14 +106,36 @@ fn enable(config: Config, hooks: &mut Hooks<Self>) -> Result<Self> {
 }
 ```
 
+In C# they are compiled to WebAssembly, so one file runs on Windows and Linux and a plugin that
+crashes does not take the server with it:
+
+```csharp
+public class Lights : Plugin
+{
+    public override void OnEnable()
+    {
+        Events.PlayerHurting += e =>
+        {
+            if (e.Player.Role == RoleTypeId.Tutorial) e.Cancel();
+        };
+        Commands.Add(new Command("lights") { Permission = "lights.use" }, _ =>
+        {
+            Map.BlackOut(null, 10);
+            return "Lights out.";
+        });
+    }
+}
+```
+
 The API has about 300 events, most of which can be cancelled or changed, and functions for players,
 items, doors, lifts, rooms, toys, the round, the warhead, C.A.S.S.I.E., respawn waves, SCP-914 and
 more. Plugins get commands with permissions, settings files, timers, background tasks and entries in
-the settings menu of the players. Drop the library in `RustSL/plugins/<port>` and restart, or use
+the settings menu of the players. Drop the file in `RustSL/plugins/<port>` and restart, or use
 `plugins reload`.
 
-[`docs/PLUGINS.md`](docs/PLUGINS.md) explains how to install and write them, and
-[`plugins/example`](plugins/example/src/lib.rs) is a complete one.
+[`docs/PLUGINS.md`](docs/PLUGINS.md) explains how to install plugins and how to write them in Rust,
+and [`docs/PLUGINS-CSHARP.md`](docs/PLUGINS-CSHARP.md) how to do it in C#. There is a complete
+example [in Rust](plugins/example/src/lib.rs) and the same one [in C#](sdk/csharp/Example/Example.cs).
 
 ## Status
 
@@ -125,7 +147,7 @@ under [Known limitations](#known-limitations), and the per-subsystem details are
 |---|---|
 | Networking | LiteNetLib (6 channels, fragmentation, A2S), Mirror runtime, central auth, preauth |
 | Players | connection, bans, mutes, whitelist, reserved slots, Remote Admin, dummies, admin toys |
-| Operation | server console, Query server, server logs, round metrics, UPnP port forwarding, native plugins |
+| Operation | server console, Query server, server logs, round metrics, UPnP port forwarding, plugins in Rust and C# |
 | World | map generation, doors that crush, lifts, SCP-914, lockers, lighting, generators, intercom, phones, CASSIE, tesla gates, pocket dimension, warhead, decontamination |
 | Gameplay | all roles and damage handlers, first-person movement, ragdolls, respawn waves |
 | SCPs | 049, 049-2, 079, 096, 106, 173, 939, 953, 1507, 3114 |
@@ -228,7 +250,8 @@ python3 tools/bench/report.py results
 | [`sl-game`](crates/sl-game) | Everything else: players, permissions, map, roles, movement, items, SCPs | `Northwood.SCPSL` |
 | [`sl-server`](crates/sl-server) | The binary: arguments, startup sequence, main loop, shutdown | `ServerStatic`, `CustomNetworkManager` |
 | [`sl-plugin`](crates/sl-plugin) | What plugins are written with: events, handles, commands, timers | `LabApi` |
-| [`sl-plugins`](crates/sl-plugins) | Loads the plugin libraries and runs their handlers | `LabApi.Loader` |
+| [`sl-plugins`](crates/sl-plugins) | Loads the plugins, native and in WebAssembly, and runs their handlers | `LabApi.Loader` |
+| [`sl-csharp`](crates/sl-csharp) | Writes the C# side of the plugin API, whose SDK is in [`sdk/csharp`](sdk/csharp) | |
 
 The project follows four rules:
 - **Wire compatibility is exact.** Message IDs, field order, dirty masks, channels and timings
@@ -280,7 +303,7 @@ The file formats are described in [`data/README.md`](data/README.md).
   registration or verification, and `!verify` and the other `!` central commands answer that the
   feature isn't included. It stays out until Northwood approves it.
 - **LabAPI and EXILED plugins don't load.** They are .NET assemblies made for the official
-  server. rust-sl has its own [plugin API](#plugins) for Rust.
+  server. rust-sl has its own [plugin API](#plugins) for Rust and C#.
 - **Look-at and hand IK** on hitboxes use an in-house solver, because Unity's is closed source.
 - **PhysX version.** rust-sl builds PhysX 4.1.1 and the game uses 4.1.2. Of 9 million recorded
   moves all over the map, 0.05% end more than a centimeter from where the original server puts them.
@@ -302,9 +325,9 @@ licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4
 modify and share it for non-commercial purposes with attribution, and derivatives must use the
 same license. See [`LICENSE`](LICENSE).
 
-The plugin API in [`crates/sl-plugin`](crates/sl-plugin) and the example in
-[`plugins/example`](plugins/example) are under [0BSD](crates/sl-plugin/LICENSE) instead, which asks
-for nothing, not even credit. [`vendor/physx-sys`](vendor/physx-sys) keeps its own licenses, which are
+The plugin API in [`crates/sl-plugin`](crates/sl-plugin), the C# SDK in [`sdk`](sdk) and the example
+in [`plugins/example`](plugins/example) are under [0BSD](crates/sl-plugin/LICENSE) instead, which
+asks for nothing, not even credit. [`vendor/physx-sys`](vendor/physx-sys) keeps its own licenses, which are
 in its folder.
 
 Neither license covers what comes from the game:

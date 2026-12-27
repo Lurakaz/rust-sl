@@ -26,6 +26,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p sl-server -p sl-overseer
 
+      - name: Check that it starts without the Visual C++ Redistributable
+        shell: bash
+        run: |
+          for bin in $BINS; do
+            if grep -aiqE '(vcruntime|msvcp)140[a-z0-9_]*\.dll' "target/release/$bin.exe"; then
+              echo "$bin.exe needs the Visual C++ Redistributable"; exit 1
+            fi
+          done
+
       - name: Package
         shell: bash
         run: |
@@ -76,9 +85,35 @@ jobs:
           name: x86_64-unknown-linux-gnu
           path: sl-server-*.tar.gz
 
+  csharp:
+    name: Pack the C# SDK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack
+        run: |
+          dotnet pack sdk/csharp/Sdk
+          mv sdk/csharp/Template csharp-plugin
+          mv sdk/csharp/packages csharp-plugin/
+          zip -r csharp-plugin.zip csharp-plugin
+
+      - name: Build the plugin in it
+        working-directory: csharp-plugin
+        run: dotnet build && test -s bin/MyPlugin.wasm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: csharp-plugin
+          path: csharp-plugin.zip
+
   release:
     name: Publish release
-    needs: [windows, linux]
+    needs: [windows, linux, csharp]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -93,3 +128,4 @@ jobs:
           files: |
             sl-server-*.zip
             sl-server-*.tar.gz
+            csharp-plugin.zip

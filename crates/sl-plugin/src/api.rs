@@ -58,6 +58,14 @@ macro_rules! objects {
                     _ => None,
                 }
             }
+            #[allow(unused_parens)]
+            pub fn canonical(id: u32, answer: bool, data: &[u8]) -> postcard::Result<Vec<u8>> {
+                match id {
+                    $($( $ids::$func if answer => super::canonical_as::<($($ret)?)>(data), )*)*
+                    $($( $ids::$func => super::canonical_as::<($name, $($ty,)*)>(data), )*)*
+                    _ => Err(postcard::Error::WontImplement),
+                }
+            }
             pub fn dispatch<H: $($host +)*>(host: &mut H, id: u32, args: &[u8], out: &mut Vec<u8>) -> postcard::Result<bool> {
                 match id {
                     $($( $ids::$func => {
@@ -114,6 +122,14 @@ macro_rules! modules {
                     _ => None,
                 }
             }
+            #[allow(unused_parens)]
+            pub fn canonical(id: u32, answer: bool, data: &[u8]) -> postcard::Result<Vec<u8>> {
+                match id {
+                    $($( $name::ids::$func if answer => super::canonical_as::<($($ret)?)>(data), )*)*
+                    $($( $name::ids::$func => super::canonical_as::<($($ty,)*)>(data), )*)*
+                    _ => Err(postcard::Error::WontImplement),
+                }
+            }
             pub fn dispatch<H: $($host +)*>(host: &mut H, id: u32, args: &[u8], out: &mut Vec<u8>) -> postcard::Result<bool> {
                 match id {
                     $($( $name::ids::$func => {
@@ -133,6 +149,15 @@ macro_rules! modules {
             }
         }
     };
+}
+pub(crate) fn canonical_as<'a, T: Serialize + Deserialize<'a>>(data: &'a [u8]) -> postcard::Result<Vec<u8>> {
+    postcard::to_stdvec(&postcard::from_bytes::<T>(data)?)
+}
+/// Reads the arguments of a call, or its answer, and writes them again. For the tests of the
+/// API in other languages. `None` if the bytes are no good.
+#[doc(hidden)]
+pub fn canonical(id: u32, answer: bool, data: &[u8]) -> Option<Vec<u8>> {
+    objects::canonical(id, answer, data).or_else(|_| modules::canonical(id, answer, data)).ok()
 }
 fn answer<T: Serialize>(out: &mut Vec<u8>, value: &T) -> postcard::Result<()> {
     *out = postcard::to_extend(value, std::mem::take(out))?;

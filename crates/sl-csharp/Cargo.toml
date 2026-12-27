@@ -1,0 +1,19 @@
+[package]
+name = "sl-csharp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Writes the C# side of the plugin API"
+publish = false
+
+[dependencies]
+sl-plugin = { path = "../sl-plugin" }
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+rand.workspace = true
+
+[dev-dependencies]
+sl-plugins = { path = "../sl-plugins" }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = "1"
