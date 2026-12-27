@@ -40,6 +40,7 @@ the memory and starts in under a second. [Full benchmark →](#performance)
 - [Architecture](#architecture)
 - [Building from source](#building-from-source)
 - [Known limitations](#known-limitations)
+- [Special thanks](#special-thanks)
 - [License](#license)
 
 ## Quick start
@@ -284,6 +285,11 @@ The file formats are described in [`data/README.md`](data/README.md).
 
 Found a difference from the official server? Please [open an issue](https://github.com/rustsl-labs/rust-sl/issues)
 with the steps to reproduce it.
+
+## Special thanks
+
+- **[Unbistrackted](https://github.com/Unbistrackted)** - For giving me the original idea of rewriting SL Server Code in Rust.
+- **Hubert Moszka** - For creating SCP:SL.
 
 ## License
 
