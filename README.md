@@ -243,7 +243,8 @@ Confirmed protocol details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 ## Building from source
 
 Requires stable Rust and a C++ compiler (MSVC on Windows). `sl-physics` builds PhysX 4.1.1
-from source; Unity 15.0 ships 4.1.2. The map colliders in `data/geometry.bin` are embedded
+from source, with [two small changes](vendor/physx-sys/RUST-SL.md) to move players like
+Unity's 4.1.2 does. The map colliders in `data/geometry.bin` are embedded
 in the executable.
 
 ```sh
@@ -279,7 +280,8 @@ The file formats are described in [`data/README.md`](data/README.md).
 - **LabAPI and EXILED plugins don't load.** They are .NET assemblies made for the official
   server. rust-sl has its own [plugin API](#plugins) for Rust.
 - **Look-at and hand IK** on hitboxes use an in-house solver, because Unity's is closed source.
-- **PhysX version.** rust-sl builds PhysX 4.1.1 and the game uses 4.1.2.
+- **PhysX version.** rust-sl builds PhysX 4.1.1 and the game uses 4.1.2. Of 9 million recorded
+  moves all over the map, 0.05% end more than a centimeter from where the original server puts them.
 - **Holiday content** follows the original holiday checks and is off in the stock 15.0 build.
   It has only been exercised by automated tests.
 
@@ -300,7 +302,8 @@ same license. See [`LICENSE`](LICENSE).
 
 The plugin API in [`crates/sl-plugin`](crates/sl-plugin) and the example in
 [`plugins/example`](plugins/example) are under [0BSD](crates/sl-plugin/LICENSE) instead, which asks
-for nothing, not even credit.
+for nothing, not even credit. [`vendor/physx-sys`](vendor/physx-sys) keeps its own licenses, which are
+in its folder.
 
 Neither license covers what comes from the game:
 

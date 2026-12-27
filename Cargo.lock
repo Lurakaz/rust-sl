@@ -1336,8 +1336,6 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "physx-sys"
 version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35bb4bf1bfa71baa5c2574ee6323734dac9f1a046310535532f30b30f6585419"
 dependencies = [
  "cc",
 ]
@@ -1915,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "sl-auth"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -1935,14 +1933,14 @@ dependencies = [
 
 [[package]]
 name = "sl-config"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "sl-core"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "sl-mirror",
  "sl-netlib",
@@ -1952,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "sl-game"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "aes-gcm",
  "allocation-counter",
@@ -1986,11 +1984,11 @@ dependencies = [
 
 [[package]]
 name = "sl-mirror"
-version = "1.4.0"
+version = "1.4.1"
 
 [[package]]
 name = "sl-netlib"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "rand 0.8.8",
  "socket2 0.5.10",
@@ -2002,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "sl-overseer"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "chrono",
  "windows-sys 0.59.0",
@@ -2010,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "sl-physics"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "physx-sys",
  "rapier3d",
@@ -2019,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "sl-plugin"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "postcard",
  "serde",
@@ -2028,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "sl-plugins"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "libloading",
  "postcard",
@@ -2040,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "sl-server"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

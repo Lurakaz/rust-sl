@@ -772,3 +772,33 @@ async fn every_tunnel_of_the_pocket_dimension_ends_in_a_way_out() {
         assert_eq!(l.world.current_role(id).unwrap().role, Role::ClassD);
     }
 }
+
+/// Moves of a CharacterController all over a map, recorded with where the original server ends up.
+/// Most are where a different PhysX setup slides, climbs or sticks: edges of crates, railings, gates
+/// and slopes. Ten floats each: center, motion, step offset, center after the move.
+#[tokio::test]
+async fn moves_end_where_the_original_ends_them() {
+    use crate::unity_random::{UnityRandom, ROUND_STREAM};
+    use rapier3d::prelude::*;
+    let mut l = crate::test_support::Lobby::new(1, sl_config::GameConfig { spawn_protect_enabled: false, ..Default::default() }).await;
+    ROUND_STREAM.set(Some(Box::leak(Box::new(std::sync::Mutex::new(UnityRandom::seed(5))))));
+    l.world.generate_layout(&mut l.server, 1);
+    let [height, radius, slope, _, skin, min_move] = crate::layout::settings(Role::ClassD).unwrap().controller();
+    let mut scratch = crate::layout::geometry::Scratch::default();
+    let (mut moves, mut wrong) = (0, Vec::new());
+    for r in include_bytes!("../../testdata/original_moves.bin").chunks_exact(40) {
+        let v: [f32; 10] = std::array::from_fn(|i| f32::from_le_bytes(r[i * 4..][..4].try_into().unwrap()));
+        let center = vector![v[0], v[1], v[2]];
+        let m = sl_physics::CapsuleMove {
+            center, motion: vector![v[3], v[4], v[5]],
+            radius, height, skin, step: v[6], slope, min_move, dt: 1. / 60.,
+        };
+        let (p, _) = l.world.layout.scene.move_capsule(&mut scratch, &m, Default::default()).unwrap();
+        moves += 1;
+        if (p - vector![v[7], v[8], v[9]]).norm() > 0.01 {
+            wrong.push((center, m.motion, p, [v[7], v[8], v[9]]));
+        }
+    }
+    // The last bit of a float decides some of them, so another compiler may differ in a few.
+    assert!(moves == 1000 && wrong.len() <= 10, "{} of {moves}: {:?}", wrong.len(), &wrong[..wrong.len().min(5)]);
+}

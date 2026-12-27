@@ -383,7 +383,6 @@ impl Motor {
     ) -> Option<&'static str> {
         let [standing, radius, slope, step, skin, min_move] = self.controller();
         self.immunity -= dt;
-        self.scratch.begin_step();
         if self.grounded {
             let f = &self.settings.fall;
             let excess = std::mem::take(&mut self.peak_fall) - f.min_velocity;
@@ -774,10 +773,12 @@ mod tests {
                 .unwrap();
             let floor_y = start[1] - floor.fraction * 3. - 0.08;
             let [height, _, _, _, skin, _] = motor.controller();
-            let expected = floor_y + height * 0.5 + skin;
+            // Like in the original, a capsule that starts within the skin stays
+            // at its height.
+            let gap = pos[1] - floor_y - height * 0.5;
             assert!(
-                (pos[1] - expected).abs() < 0.005,
-                "{role:?}: {pos:?} vs {expected}"
+                (-0.005..skin + 0.005).contains(&gap),
+                "{role:?}: {pos:?} is {gap} above the floor"
             );
             assert!(
                 motor.grounded && (pos[1] - start[1]).abs() < 1.,
@@ -789,7 +790,7 @@ mod tests {
     fn grounded_transform_includes_skin_and_jump_uses_two_gravity_half_steps() {
         let scene = scene(&[([0., -0.5, 0.], [4., 0.5, 4.], 0.)]);
         let mut m = human();
-        let mut pos = [0., 0.91, 0.];
+        let mut pos = [0., 1., 0.];
         let dt = 0.05;
         m.step(&scene, &mut pos, [0., 0.91, 0.], dt);
         assert!((pos[1] - 0.96).abs() < 0.001);

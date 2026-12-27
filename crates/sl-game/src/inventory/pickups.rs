@@ -766,7 +766,9 @@ mod tests {
             RoleTypeId::Scientist,
             RoleTypeId::FacilityGuard,
         ] {
-            let (spawn, _) = l.world.layout.spawn_with(role, &mut rng).unwrap();
+            let (mut spawn, _) = l.world.layout.spawn_with(role, &mut rng).unwrap();
+            // Close enough to reach the floor in one step at the speed of a throw.
+            spawn[1] -= 0.45;
             for (kind, asset, radius, bounce) in [
                 (ItemType::GrenadeHE, 427210814, 0.11, 0.3),
                 (ItemType::GrenadeFlash, 2409733045, 0.037, 0.3),
@@ -796,19 +798,19 @@ mod tests {
                     .get_mut(&net)
                     .unwrap()
                     .velocity
-                    .y = -60.;
+                    .y = -30.;
                 l.world.update_pickups(&mut l.server, PHYSICS_STEP);
                 let body = &l.world.inventory.pickups.bodies[&net];
                 assert_eq!(body.radius, radius);
-                assert!(body.position.y > spawn[1] - 0.85, "{role:?} {body:?}");
+                assert!(body.position.y > spawn[1] - 0.5, "{role:?} {body:?}");
                 assert!(
-                    (body.velocity.y - 60.1962 * bounce).abs() < 0.1,
+                    (body.velocity.y - 30.1962 * bounce).abs() < 0.1,
                     "{role:?} {body:?}"
                 );
                 if kind == ItemType::SCP018 {
                     assert_eq!(body.impacts.len(), 1);
                     // Collision.relativeVelocity, before the solver.
-                    assert!(body.impacts[0] > 3590.);
+                    assert!(body.impacts[0] > 895.);
                     assert!(!body.send_freeze());
                 }
                 l.world.destroy_pickup(&mut l.server, net);

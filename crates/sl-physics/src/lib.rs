@@ -21,6 +21,17 @@ struct Sdk {
     materials: HashMap<MaterialKey, *mut PxMaterial>,
     /// Cooked meshes of the shapes several colliders share, by the address of the shape.
     meshes: HashMap<*const (), (SharedShape, Mesh)>,
+    /// The shapes `share` knows the asset of, with their scales.
+    scaled: HashMap<*const (), (SharedShape, Asset, Vector<f32>)>,
+    /// Cooked assets, by where their vertices are and whether they are convex.
+    assets: HashMap<(*const u8, bool), Option<Mesh>>,
+}
+/// A mesh of the game before any scaling: little-endian floats and indices, three to an element.
+#[derive(Clone, Copy)]
+pub struct Asset {
+    pub vertices: &'static [u8],
+    pub triangles: &'static [u8],
+    pub convex: bool,
 }
 #[derive(Clone, Copy)]
 enum Mesh {
@@ -46,7 +57,10 @@ fn sdk() -> std::sync::MutexGuard<'static, Sdk> {
     SDK.get_or_init(|| unsafe {
         let foundation = checked(physx_create_foundation());
         let physics = checked(physx_create_physics(foundation));
-        let params = PxCookingParams_new(PxPhysics_getTolerancesScale(physics));
+        // Like Unity. It decides the order of the triangles, and with it which side of an edge
+        // stops a CharacterController.
+        let mut params = PxCookingParams_new(PxPhysics_getTolerancesScale(physics));
+        PxMidphaseDesc_setToDefault_mut(&mut params.midphaseDesc, PxMeshMidPhase::eBVH34);
         Mutex::new(Sdk {
             physics,
             cooking: checked(phys_PxCreateCooking(0x04010100, foundation, &params)),
@@ -54,10 +68,25 @@ fn sdk() -> std::sync::MutexGuard<'static, Sdk> {
             material: checked(PxPhysics_createMaterial_mut(physics, 0.6, 0.6, 0.)),
             materials: HashMap::default(),
             meshes: HashMap::default(),
+            scaled: HashMap::default(),
+            assets: HashMap::default(),
         })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Makes PhysX cook `asset` and scale it, as Unity does, for the colliders with this shape. The
+/// order of the triangles depends on where they are, so a mesh cooked with the scale in it slides
+/// and climbs differently along its edges.
+pub fn share(shape: &SharedShape, asset: Asset, scale: Vector<f32>) {
+    // PhysX does not mirror convex meshes.
+    if !asset.convex || scale.min() > 0. {
+        sdk().scaled.insert(address(shape), (shape.clone(), asset, scale));
+    }
+}
+fn address(shape: &SharedShape) -> *const () {
+    std::sync::Arc::as_ptr(&shape.0).cast()
 }
 
 /// Cooks the mesh of a shape several colliders share ahead of its first use. Returns whether
@@ -241,12 +270,16 @@ impl Sdk {
         let mut desc = PxTriangleMeshDesc_new();
         set_data(&mut desc.points, vertices);
         set_data(&mut desc.triangles, faces);
+        // Some assets are in centimeters or less until they are scaled, and PhysX warns about their size.
+        let foundation = PxPhysics_getFoundation_mut(self.physics);
+        PxFoundation_setErrorLevel_mut(foundation, !PxErrorCode::eDEBUG_WARNING);
         let mesh = PxCooking_createTriangleMesh(
             self.cooking,
             &desc,
             PxPhysics_getPhysicsInsertionCallback_mut(self.physics),
             null_mut(),
         );
+        PxFoundation_setErrorLevel_mut(foundation, PxErrorCode::eMASK_ALL);
         (!mesh.is_null()).then_some(Mesh::Triangles(mesh))
     }
     /// A TerrainCollider. As a triangle mesh the surface takes ten seconds to cook.
@@ -277,6 +310,38 @@ impl Sdk {
         ];
         (!native.is_null()).then_some(Mesh::Heights(native, scales))
     }
+    unsafe fn convex(&self, vertices: &[Point<f32>]) -> Option<Mesh> {
+        let mut desc = PxConvexMeshDesc_new();
+        set_data(&mut desc.points, vertices);
+        desc.flags.mBits = PxConvexFlag::eCOMPUTE_CONVEX as u16;
+        let mesh = PxCooking_createConvexMesh(
+            self.cooking,
+            &desc,
+            PxPhysics_getPhysicsInsertionCallback_mut(self.physics),
+            null_mut(),
+        );
+        (!mesh.is_null()).then_some(Mesh::Convex(mesh))
+    }
+    unsafe fn asset(&mut self, asset: Asset) -> Option<Mesh> {
+        let key = (asset.vertices.as_ptr(), asset.convex);
+        if let Some(&mesh) = self.assets.get(&key) {
+            return mesh;
+        }
+        fn triples<T>(data: &[u8], read: fn([u8; 4]) -> T) -> Vec<[T; 3]> {
+            data.chunks_exact(12)
+                .map(|of| std::array::from_fn(|i| read(of[i * 4..][..4].try_into().unwrap())))
+                .collect()
+        }
+        let vertices: Vec<_> = triples(asset.vertices, f32::from_le_bytes).into_iter().map(Point::from).collect();
+        let mesh = if asset.convex {
+            self.convex(&vertices)
+        } else {
+            let triangles = triples(asset.triangles, u32::from_le_bytes);
+            self.triangles(&vertices, &triangles)
+        };
+        self.assets.insert(key, mesh);
+        mesh
+    }
     unsafe fn cook(&self, shape: &SharedShape) -> Option<Mesh> {
         if let Some(mesh) = shape.as_trimesh() {
             self.triangles(mesh.vertices(), mesh.indices())
@@ -284,32 +349,23 @@ impl Sdk {
             self.heights(field)
         } else {
             let hull = shape.as_convex_polyhedron()?;
-            let mut desc = PxConvexMeshDesc_new();
-            set_data(&mut desc.points, hull.points());
-            desc.flags.mBits = PxConvexFlag::eCOMPUTE_CONVEX as u16;
-            let mesh = PxCooking_createConvexMesh(
-                self.cooking,
-                &desc,
-                PxPhysics_getPhysicsInsertionCallback_mut(self.physics),
-                null_mut(),
-            );
-            if mesh.is_null() {
+            self.convex(hull.points()).or_else(|| {
                 // The hull of a flat mesh has no volume to start from. Its faces do.
                 let (v, i) = hull.to_trimesh();
-                return self.triangles(&v, &i);
-            }
-            Some(Mesh::Convex(mesh))
+                self.triangles(&v, &i)
+            })
         }
     }
     /// The new shape keeps its own reference to the mesh.
-    unsafe fn mesh_shape(&self, mesh: Mesh) -> *mut PxShape {
+    unsafe fn mesh_shape(&self, mesh: Mesh, scale: Vector<f32>) -> *mut PxShape {
+        let scale = PxMeshScale_new_2(&vec3(scale));
         match mesh {
             Mesh::Triangles(mesh) => {
-                let g = PxTriangleMeshGeometry_new_1(mesh, &PxMeshScale_new(), PxMeshGeometryFlags { mBits: 0 });
+                let g = PxTriangleMeshGeometry_new_1(mesh, &scale, PxMeshGeometryFlags { mBits: 0 });
                 self.shape((&raw const g).cast())
             }
             Mesh::Convex(mesh) => {
-                let g = PxConvexMeshGeometry_new_1(mesh, &PxMeshScale_new(), PxConvexMeshGeometryFlags { mBits: 0 });
+                let g = PxConvexMeshGeometry_new_1(mesh, &scale, PxConvexMeshGeometryFlags { mBits: 0 });
                 self.shape((&raw const g).cast())
             }
             Mesh::Heights(field, [height, row, column]) => {
@@ -344,14 +400,20 @@ impl Sdk {
                 let size = field.scale();
                 *at *= Translation::new(size.x * -0.5, 0., size.z * -0.5);
             }
-            let key = std::sync::Arc::as_ptr(&shape.0).cast::<()>();
+            let key = address(shape);
+            if let Some(&(_, asset, scale)) = self.scaled.get(&key) {
+                if let Some(mesh) = self.asset(asset) {
+                    return self.mesh_shape(mesh, scale);
+                }
+            }
+            let one = Vector::repeat(1.);
             if let Some(&(_, mesh)) = self.meshes.get(&key) {
-                return self.mesh_shape(mesh);
+                return self.mesh_shape(mesh, one);
             }
             let Some(mesh) = self.cook(shape) else {
                 return null_mut();
             };
-            let native = self.mesh_shape(mesh);
+            let native = self.mesh_shape(mesh, one);
             // The library of prefab shapes holds on to its own. Shapes of a
             // single collider, such as rescaled ones, disappear with it.
             if std::sync::Arc::strong_count(&shape.0) > 1 {
@@ -419,7 +481,7 @@ impl Scene {
     }
     /// The controller of `owner` at the start of a move. It keeps the triangles
     /// around it until the static scene changes, like the original's.
-    unsafe fn controller(&mut self, owner: u64, m: &CapsuleMove, center: Vector<f32>, mask: u32) -> Option<*mut PxController> {
+    unsafe fn controller(&mut self, owner: u64, m: &CapsuleMove, mask: u32) -> Option<*mut PxController> {
         self.moves += 1;
         if self.moves.is_multiple_of(EXPIRY) {
             let oldest = self.moves - EXPIRY;
@@ -427,7 +489,7 @@ impl Scene {
         }
         let height = (m.height - 2. * m.radius).max(0.0001);
         let size = [m.radius, height, m.slope, m.skin];
-        let position = PxExtendedVec3 { x: center.x.into(), y: center.y.into(), z: center.z.into() };
+        let position = PxExtendedVec3 { x: m.center.x.into(), y: m.center.y.into(), z: m.center.z.into() };
         let step = m.step.min(m.height);
         if let Some(c) = self.controllers.get_mut(&owner) {
             if [c.size[0], c.size[2], c.size[3]] == [size[0], size[2], size[3]] {
@@ -435,7 +497,10 @@ impl Scene {
                     PxCapsuleController_setHeight_mut(c.controller.cast(), height);
                     c.size[1] = height;
                 }
-                if c.mask != mask {
+                let last = PxController_getPosition(c.controller);
+                let jump = m.center - vector![(*last).x as f32, (*last).y as f32, (*last).z as f32];
+                // The triangles around another place would come in another order.
+                if c.mask != mask || jump.norm_squared() > 1e-6 {
                     PxController_invalidateCache_mut(c.controller);
                     c.mask = mask;
                 }
@@ -458,6 +523,8 @@ impl Scene {
         (*d).slopeLimit = m.slope.to_radians().cos().max(0.);
         (*d).stepOffset = step;
         (*d).contactOffset = m.skin;
+        // Like Unity: the round bottom of the capsule does not climb what is above the step offset.
+        (*d).climbingMode = PxCapsuleClimbingMode::eCONSTRAINED;
         let controller = PxControllerManager_createController_mut(manager, d.cast());
         PxCapsuleControllerDesc_delete(d);
         if controller.is_null() {
@@ -467,15 +534,8 @@ impl Scene {
         self.controllers.insert(owner, Controller { manager, controller, size, mask, used: self.moves });
         Some(controller)
     }
-    /// CharacterController.Move of `owner`. `ground` is the result of a sphere cast with
-    /// the capsule's radius down from its center, when the caller already has one.
-    pub fn move_capsule(
-        &mut self,
-        owner: u64,
-        m: &CapsuleMove,
-        mask: u32,
-        ground: Option<Option<Contact>>,
-    ) -> Option<(Vector<f32>, u8)> {
+    /// CharacterController.Move of `owner`.
+    pub fn move_capsule(&mut self, owner: u64, m: &CapsuleMove, mask: u32) -> Option<(Vector<f32>, u8)> {
         if !m
             .center
             .iter()
@@ -487,22 +547,8 @@ impl Scene {
         {
             return None;
         }
-        // A freshly assigned transform can already be within the contact
-        // offset without penetrating the core capsule. PhysX MTD only resolves
-        // the latter. Restore the support margin before a downward move.
-        let mut center = m.center;
-        let support = m.height * 0.5 - m.radius + m.skin;
-        if m.motion.y < 0. && support > 0. {
-            let ground = ground.unwrap_or_else(|| self.sphere_cast(center, m.radius, -Vector::y() * support, mask));
-            if let Some(hit) = ground.filter(|hit| hit.distance <= support) {
-                let lift = support - hit.distance;
-                if hit.normal.y > 0.9999 && lift > 0.00001 && lift <= m.skin + 0.0001 {
-                    center.y += lift;
-                }
-            }
-        }
         unsafe {
-            let controller = self.controller(owner, m, center, mask)?;
+            let controller = self.controller(owner, m, mask)?;
             let data = filter(mask);
             let mut filters = PxControllerFilters_new(&data, null_mut(), null_mut());
             filters.mFilterFlags.mBits = PxQueryFlag::eSTATIC as u16;
@@ -679,6 +725,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_controller_climbs_steps_but_not_with_its_round_bottom() {
+        // How high somebody ends up after walking against a block of this height.
+        let walk = |top: f32| {
+            let (mut set, mut scene) = (ColliderSet::new(), Scene::default());
+            for (at, half) in [([0., -0.5, 0.], [5., 0.5, 5.]), ([3., top * 0.5, 0.], [2., top * 0.5, 2.])] {
+                let h = set.insert(ColliderBuilder::cuboid(half[0], half[1], half[2]).translation(at.into()));
+                assert!(scene.insert(h, &set[h], 1));
+            }
+            let mut center = vector![0., 0.96, 0.];
+            for _ in 0..60 {
+                let m = CapsuleMove {
+                    center, motion: vector![0.05, -0.167, 0.013],
+                    height: 1.8, radius: 0.36, slope: 45., step: 0.22, skin: 0.06, min_move: 0.001, dt: 1. / 60.,
+                };
+                center = scene.move_capsule(1, &m, 1).unwrap().0;
+            }
+            center.y - 0.96
+        };
+        assert!((walk(0.25) - 0.25).abs() < 0.01, "{}", walk(0.25));
+        // Above the step offset and the skin, but still within reach of the round bottom.
+        for top in [0.3, 0.35] {
+            assert!(walk(top).abs() < 0.01, "{top}: {}", walk(top));
+        }
+    }
+
+    #[test]
     fn a_terrain_is_where_its_triangles_are() {
         const SOLID: u32 = 1;
         // Different on both axes, so that swapped or mirrored ones do not match.
@@ -753,7 +825,7 @@ mod tests {
         let h = set.insert(ColliderBuilder::new(line).translation(vector![0., 100., 0.]));
         assert!(scene.insert(h, &set[h], SOLID) && scene.insert(h, &set[h], SOLID));
         assert!(scene.sphere_cast(vector![0., 102., 0.], 0.3, vector![0., -4., 0.], SOLID).is_none());
-        let shared = |shape: &SharedShape| sdk().meshes.contains_key(&std::sync::Arc::as_ptr(&shape.0).cast());
+        let shared = |shape: &SharedShape| sdk().meshes.contains_key(&address(shape));
         assert!(shared(&hull) && shared(&mesh));
     }
 }

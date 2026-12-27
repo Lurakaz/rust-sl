@@ -210,8 +210,6 @@ pub(crate) struct Scratch {
     /// A passable door leaf found while its door is still shut.
     pub(crate) shut: Option<ColliderHandle>,
     streamed: Streamed,
-    /// What is under the player this step, once `sweep` looked for it.
-    ground: Option<Ground>,
     /// Identifies the player's CharacterController in the native scene.
     owner: u64,
     rest: Option<Rest>,
@@ -226,23 +224,9 @@ impl Default for Scratch {
             count: 0,
             shut: None,
             streamed: Streamed::default(),
-            ground: None,
             owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             rest: None,
         }
-    }
-}
-/// A sphere cast straight down.
-struct Ground {
-    start: Vector<f32>,
-    radius: f32,
-    reach: f32,
-    hit: Option<sl_physics::Contact>,
-}
-impl Ground {
-    /// Whether it answers the support cast of a move.
-    fn covers(&self, m: &sl_physics::CapsuleMove) -> bool {
-        self.start == m.center && self.radius == m.radius && self.reach >= m.height * 0.5 - m.radius + m.skin
     }
 }
 /// A capsule the ground stopped from falling, and the state of the scene then.
@@ -348,10 +332,6 @@ impl Scratch {
     pub fn restore_colliders(&mut self) {
         self.count = 0;
     }
-    /// Forgets the ground of the previous step.
-    pub fn begin_step(&mut self) {
-        self.ground = None;
-    }
 
     // Reuse both traversal stacks. The default best-first visitor allocates
     // a fresh priority queue for each sweep, including nested mesh queries.
@@ -383,9 +363,6 @@ impl Scratch {
             if let Some(hit) = scene.native_near(&mut self.streamed, bounds, |px| {
                 px.sphere_cast(start, radius, motion, PLAYER_SOLID as u32)
             }) {
-                if motion.y < 0. && motion.x == 0. && motion.z == 0. {
-                    self.ground = Some(Ground { start, radius, reach: -motion.y, hit });
-                }
                 // Resolve initial overlap with signed witness separation. Some
                 // PhysX geometries return zero MTD even for deep contacts.
                 match hit {
@@ -586,6 +563,12 @@ fn library() -> &'static Library {
                     .or_insert_with(|| {
                         let vertices = blob.number();
                         let faces = blob.number();
+                        let (corners, rest) = blob.0.split_at(vertices as usize * 12);
+                        let asset = sl_physics::Asset {
+                            vertices: corners,
+                            triangles: &rest[..faces as usize * 12],
+                            convex: tag == 4,
+                        };
                         let points: Vec<_> = (0..vertices)
                             .map(|_| {
                                 let [a, b, c] = blob.floats();
@@ -594,6 +577,7 @@ fn library() -> &'static Library {
                             .collect();
                         if tag == 4 {
                             if let Some(hull) = SharedShape::convex_hull(&points) {
+                                sl_physics::share(&hull, asset, vector![x, y, z]);
                                 return hull;
                             }
                         }
@@ -606,7 +590,9 @@ fn library() -> &'static Library {
                                 tri
                             })
                             .collect();
-                        SharedShape::trimesh(points, indices)
+                        let mesh = SharedShape::trimesh(points, indices);
+                        sl_physics::share(&mesh, asset, vector![x, y, z]);
+                        mesh
                     })
                     .clone(),
                 5 => {
@@ -1111,11 +1097,9 @@ impl Scene {
             rest.revision = moved.revision;
             return Some((rest.center, DOWN));
         }
-        // The solid mask of players without filters is the one of `Scratch::sweep`.
-        let ground = scratch.ground.take().filter(|g| i == 0 && g.covers(m)).map(|g| g.hit);
         let owner = scratch.owner;
         let (center, flags) = self
-            .native_near(&mut scratch.streamed, bounds, |px| px.move_capsule(owner, m, 1 << (16 + i), ground))
+            .native_near(&mut scratch.streamed, bounds, |px| px.move_capsule(owner, m, 1 << (16 + i)))
             .flatten()?;
         let rests = falling && flags == DOWN && (center - m.center).norm_squared() <= REST_DRIFT * REST_DRIFT;
         scratch.rest = rests.then_some(Rest { center, size, filters: i, epoch, revision: moved.revision });

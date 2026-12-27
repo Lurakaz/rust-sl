@@ -76,6 +76,30 @@ def export_physics(dump, settings):
     (OUTPUT / "physics.json").write_text(json.dumps(result) + "\n", newline="\n")
 
 
+def unspawned_clutter(dump, file):
+    """GameObjects that ClutterSpawner.GenerateClutter removes when no holiday is active.
+
+    Mostly seasonal props. Their placeholders in the room prefabs are solid."""
+    removed = set()
+    for obj in file.objects.values():
+        if obj.type.name != "MonoBehaviour" or dump.script(obj)[1] != "ClutterSpawner":
+            continue
+        spawner = obj.read_typetree(nodes=dump.tree(*dump.script(obj)))
+        for entry in spawner["clutters"]:
+            holidays = entry["targetHolidays"]
+            # HolidayType.None counts as active while there is no holiday.
+            active = not holidays or 0 in holidays
+            component = entry["clutterComponent"]["m_PathID"]
+            if not component or entry["chanceToSpawn"] > 0 and active != bool(entry["invertTimespan"]):
+                continue
+            assert entry["clutterComponent"]["m_FileID"] == 0
+            clutter = file.objects[component]
+            fields = clutter.read_typetree(nodes=dump.tree(*dump.script(clutter)))
+            removed.add(fields["m_GameObject"]["m_PathID"])
+            removed.add(fields["holderObject"]["m_PathID"])
+    return removed - {0}
+
+
 def export(dump, roots, walls, door_leaves, interactables, variants, rigs):
     managers = dump.files["globalgamemanagers"].objects.values()
     settings = {o.type.name: o.read_typetree() for o in managers
@@ -110,6 +134,7 @@ def export(dump, roots, walls, door_leaves, interactables, variants, rigs):
     for file, mapping, overrides, context in batches:
         for root, key in mapping.items():
             names[key] = file.objects[root].read().m_Name
+        clutter = unspawned_clutter(dump, file)
         @cache
         def pose(go_id):
             go = file.objects[go_id].read()
@@ -117,7 +142,7 @@ def export(dump, roots, walls, door_leaves, interactables, variants, rigs):
                 scale = xyz(go.m_Component[0].component.read().m_LocalScale)
                 root = (0,0,0), IDENTITY, scale
                 return mapping[go_id], (0,0,0), IDENTITY, tuple(mul(v, scale) for v in BASIS), 0, (root,)
-            if not go.m_IsActive and (file.name != "resources.assets" or go_id not in walls):
+            if go_id in clutter or not go.m_IsActive and (file.name != "resources.assets" or go_id not in walls):
                 return
             t = go.m_Component[0].component.read()
             if not t.m_Father:
@@ -234,7 +259,10 @@ def export(dump, roots, walls, door_leaves, interactables, variants, rigs):
                     dump.script(e.component.deref())[1].endswith(".ProBuilderMesh")), None)
                 if mesh is None:
                     continue
-                ident = (mesh.assets_file.name, mesh.path_id, matrix)
+                # The scale stays apart: PhysX orders the triangles by where they are without it.
+                signs = [1 if dist(column, mul(rotate(q, v), (length,)*3)) < 2e-6*length else -1
+                         for column, v, length in zip(matrix, BASIS, size)]
+                ident = (mesh.assets_file.name, mesh.path_id, None if aligned else matrix)
                 if ident not in meshes:
                     if not c.m_Mesh:
                         fields = mesh.read_typetree(nodes=dump.tree(*dump.script(mesh)))
@@ -256,11 +284,17 @@ def export(dump, roots, walls, door_leaves, interactables, variants, rigs):
                             continue
                         vertices = data.m_Vertices
                         faces = [f for group in data.get_triangles() for f in group]
-                    if sum(scale < 0 for _, _, scales in chain for scale in scales) % 2:
-                        faces = [(a,d,b) for a,b,d in faces]
-                    bake(ident, (apply(matrix, v) for v in vertices), faces)
-                shape = (4 if c.m_Convex else 3, meshes[ident], 1,1,1)
-                q = IDENTITY
+                    if not aligned:
+                        if sum(scale < 0 for _, _, scales in chain for scale in scales) % 2:
+                            faces = [(a,d,b) for a,b,d in faces]
+                        vertices = [apply(matrix, v) for v in vertices]
+                        counts["affine meshes"] += 1
+                    bake(ident, vertices, faces)
+                if aligned:
+                    shape = (4 if c.m_Convex else 3, meshes[ident], *mul(size, signs))
+                else:
+                    shape = (4 if c.m_Convex else 3, meshes[ident], 1,1,1)
+                    q = IDENTITY
             counts[kind] += 1
             tag, *args = shape
             rig, bone, box = rigs.bones.get((context, file.name, c.m_GameObject.path_id), (0xFFFF, -1, -1))

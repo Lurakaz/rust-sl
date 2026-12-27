@@ -4,7 +4,7 @@ members = ["crates/*", "plugins/*"]
 
 [workspace.package]
 edition = "2021"
-version = "1.4.0"
+version = "1.4.1"
 license = "CC-BY-NC-SA-4.0"
 
 [workspace.dependencies]
@@ -37,3 +37,6 @@ debug = false
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[patch.crates-io]
+physx-sys = { path = "vendor/physx-sys" }

@@ -49,10 +49,13 @@ These are serialized values before server configuration and runtime registration
   Door, VisionBlocker, Glass and ScpOnly. Wall bits select connector geometry.
   Room keys use shared asset path IDs. Door keys namespace their component IDs.
   Chamber and connector keys use Mirror asset IDs, except for miniwave chamber
-  geometry baked separately for each arrival scale. Mesh vertices include the
-  full hierarchy linear transform. Sheared boxes use their eight corners and
+  geometry baked separately for each arrival scale. Meshes are stored as in
+  the assets, and each record has its own scale, because PhysX orders the
+  triangles before it scales them. Only sheared meshes include the full
+  hierarchy linear transform. Sheared boxes use their eight corners and
   spheres and capsules use the maximum radial scale of their transform.
   The high four bits of the shape tag index the materials in `physics.json`.
+  Props that ClutterSpawner removes outside of holidays are left out.
 - `physics.json` stores the PhysicsMaterial assets as dynamic friction, static
   friction, bounciness, friction combine and bounce combine (Unity enum values),
   with Unity's default material first, and the layer collision matrix.
