@@ -702,3 +702,82 @@ async fn what_hostile_players_can_do() {
     println!("computers: {:?}", events_of(&[Scp079], false, rounds, 4).await);
 }
 
+/// Players come, do whatever they like and leave again. Little may stay of them until the next round, which starts with nothing.
+#[tokio::test]
+async fn players_leave_nothing_behind() {
+    let mut hostile = Hostile::new(5, Default::default()).await;
+    let mut kept = Vec::new();
+    let mut peer = 1000;
+    let rounds = std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
+    for round in 0..rounds {
+        let measured = allocation_counter::measure(|| {
+            hostile.learn();
+            for _ in 0..200 {
+                hostile.act_as_player();
+            }
+            hostile.frame();
+            let l = &mut hostile.lobby;
+            for id in std::mem::take(&mut l.players) {
+                if let Some(conn) = l.world.sessions.get(&id).map(|s| s.conn) {
+                    l.server.on_transport_disconnected(conn - 1, &mut Leaving(&mut l.world));
+                }
+            }
+            for net in l.world.inventory.pickups.bodies.keys().copied().collect::<Vec<_>>() {
+                l.world.destroy_pickup(&mut l.server, net);
+            }
+            for _ in 0..ROLES.len() {
+                peer += 1;
+                l.server.on_transport_connected(peer, "127.0.0.1:2222".parse().unwrap(), &mut Leaving(&mut l.world));
+                l.world.on_add_player(&mut l.server, peer + 1);
+                let id = l.server.connection(peer + 1).unwrap().identity.unwrap();
+                l.server.connection_mut(peer + 1).unwrap().is_ready = true;
+                l.players.push(id);
+            }
+            hostile.respawn();
+            hostile.frame();
+        });
+        if round >= 20 {
+            kept.push(measured.bytes_current);
+        }
+    }
+    // For a heap profiler, which then sees what is left.
+    if std::env::var_os("HOLD").is_some() {
+        std::mem::forget(hostile);
+        std::process::exit(0);
+    }
+    let each = kept.iter().sum::<i64>() / kept.len() as i64;
+    println!("{each} bytes stay of {} players, {kept:?}", ROLES.len());
+    let objects = hostile.lobby.server.spawned().len();
+    assert!(each < 512 * 1024 && objects < 1000, "{each} bytes stay of {} players and {objects} objects: {kept:?}", ROLES.len());
+}
+/// The part of the server that tells the game who came and left.
+struct Leaving<'a>(&'a mut crate::World);
+impl sl_core::EntityStore for Leaving<'_> {
+    fn on_spawned(&mut self, identity: &sl_core::Identity) {
+        self.0.on_spawned(identity)
+    }
+    fn has_changes(&self, n: u32, c: usize) -> bool {
+        self.0.has_changes(n, c)
+    }
+    fn serialize(&mut self, n: u32, c: usize, w: &mut sl_mirror::NetworkWriter, initial: bool) -> sl_mirror::Result<()> {
+        self.0.serialize(n, c, w, initial)
+    }
+    fn clear_changes(&mut self, n: u32, c: usize) {
+        self.0.clear_changes(n, c)
+    }
+    fn deserialize_client(&mut self, n: u32, c: usize, r: &mut NetworkReader<'_>) -> sl_mirror::Result<()> {
+        self.0.deserialize_client(n, c, r)
+    }
+    fn mark_dirty(&mut self, n: u32, c: usize) {
+        self.0.mark_dirty(n, c)
+    }
+    fn on_destroyed(&mut self, n: u32) {
+        self.0.on_destroyed(n)
+    }
+}
+impl sl_core::App for Leaving<'_> {
+    fn on_disconnected(&mut self, srv: &mut sl_core::Server, conn: &mut sl_core::Connection) {
+        self.0.on_leaving(srv, conn, false);
+        srv.destroy_player_for(conn, self);
+    }
+}

@@ -2447,6 +2447,7 @@ version = "1.6.0"
 name = "sl-netlib"
 version = "1.6.0"
 dependencies = [
+ "libc",
  "rand 0.8.8",
  "socket2 0.5.10",
  "thiserror 2.0.21",

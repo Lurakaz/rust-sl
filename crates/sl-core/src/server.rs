@@ -93,6 +93,9 @@ impl Default for ServerConfig {
     }
 }
 
+/// How much earlier than due a frame may send, in seconds.
+const SEND_SLACK: f64 = 0.003;
+
 /// Caps for batches buffered while `isLoadingScene` (C# buffers without limit).
 const MAX_PENDING_BATCHES: usize = 4096;
 const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
@@ -216,8 +219,9 @@ impl Server {
         1.0 / self.cfg.tick_rate.max(1) as f64
     }
 
-    /// Start of a Unity frame: advance time and frame counter.
+    /// Start of a Unity frame: advance time and frame counter, and let the transport turn what has arrived into events.
     pub fn begin_frame(&mut self) {
+        self.net.begin_frame();
         self.frame += 1;
         self.now = self.start.elapsed().as_secs_f64();
         #[cfg(feature = "test-support")]
@@ -1147,9 +1151,13 @@ impl Server {
     /// `NetworkServer.NetworkLateUpdate`.
     pub fn late_update<E: EntityStore + ?Sized>(&mut self, store: &mut E) {
         let interval = self.send_interval();
-        if self.now >= self.last_send_time + interval {
-            self.last_send_time = (self.now / interval).floor() * interval;
+        // Mirror's AccurateInterval cuts time into pieces and sends once in each. With as many frames as sends, those that
+        // begin right between two pieces fall into the wrong one now and then, and the clients get nothing for two frames.
+        let due = self.last_send_time + interval;
+        if self.now >= due - (interval * 0.25).min(SEND_SLACK) {
+            self.last_send_time = due.max(self.now - interval);
             self.broadcast(store);
+            self.net.end_frame();
         }
         self.tick_counter += 1;
         if self.now >= self.tick_start + 1.0 {

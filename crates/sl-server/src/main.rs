@@ -29,8 +29,17 @@ use tracing::{error, info, warn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+/// The part of the wait for the next frame that is precise.
+const PRECISE_WAIT: Duration = Duration::from_millis(25);
+
+fn main() {
+    // Before there is another thread or much memory.
+    sl_netlib::small_pages();
+    run();
+}
 #[tokio::main]
-async fn main() {
+async fn run() {
+    sl_netlib::precise_timers();
     let process_start = Instant::now();
     let filter = tracing_subscriber::EnvFilter::builder()
         .with_default_directive(tracing::Level::INFO.into())
@@ -463,14 +472,23 @@ async fn main() {
         if next < now {
             next = now;
         }
-        tokio::select! {
-            _ = tokio::time::sleep_until(next.into()) => {}
-            _ = &mut shutdown => break,
-            _ = console_exited.notified() => {
+        // The timer of the runtime is up to a millisecond late. A frame of this server takes about as long, so the thread
+        // waits for the rest itself. Nothing else runs on it.
+        let coarse = next.checked_sub(PRECISE_WAIT).filter(|t| *t > now).unwrap_or(now);
+        let exits = tokio::select! {
+            biased;
+            _ = &mut shutdown => Some(false),
+            _ = console_exited.notified() => Some(true),
+            _ = tokio::time::sleep_until(coarse.into()), if coarse > now => None,
+            _ = std::future::ready(()), if coarse <= now => None,
+        };
+        if let Some(console) = exits {
+            if console {
                 app.game.broadcast_shutdown(&mut srv);
-                break;
             }
+            break;
         }
+        net.wait_until(next);
     }
 
     info!("Shutting down...");
