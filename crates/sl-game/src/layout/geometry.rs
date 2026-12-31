@@ -50,6 +50,8 @@ pub(crate) const MOVEMENT: u128 = PLAYER_SOLID;
 /// (Scp173MovementModule.TpMask and other player-collision masks without
 /// SCP-only barriers).
 pub(crate) const NATIVE_PLAYER_NO_SCP_ONLY: u32 = 1 << 17;
+/// The query word of a player that nothing solid lets through, the same shapes as `PLAYER_SOLID`.
+const EVERY_PLAYER_SOLID: u32 = 1 << 16;
 #[derive(Default)]
 pub(crate) struct Queries {
     native: std::cell::RefCell<Option<sl_physics::Scene>>,
@@ -360,8 +362,9 @@ impl Scratch {
             .loosened(skin);
         if let Some(ball) = shape.as_ball() {
             let radius = ball.radius + skin;
+            let owner = self.owner;
             if let Some(hit) = scene.native_near(&mut self.streamed, bounds, |px| {
-                px.sphere_cast(start, radius, motion, PLAYER_SOLID as u32)
+                px.sphere_cast_near(owner, start, radius, motion, [PLAYER_SOLID as u32, EVERY_PLAYER_SOLID])
             }) {
                 // Resolve initial overlap with signed witness separation. Some
                 // PhysX geometries return zero MTD even for deep contacts.
