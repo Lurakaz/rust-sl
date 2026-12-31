@@ -344,7 +344,7 @@ impl World {
         // Misc.CreateRandom seeds System.Random from a cryptographic source,
         // so the shared Unity stream is left untouched.
         // System.Random takes Math.Abs(seed), with Int32.MinValue as MaxValue.
-        let seed = rand::random::<i32>().checked_abs().unwrap_or(i32::MAX);
+        let seed = crate::chance::random::<i32>().checked_abs().unwrap_or(i32::MAX);
         let mut random = crate::layout::Random::new(seed);
         let count = self.auth.config.pd_exit_count;
         let tps = &mut self.pocket.teleports;

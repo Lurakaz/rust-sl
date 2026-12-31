@@ -257,7 +257,7 @@ impl World {
         reason: &str,
         seconds: u32,
     ) -> std::io::Result<()> {
-        let issued = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() as i64);
+        let issued = crate::chance::utc().unix_timestamp();
         let ban = Ban {
             kind,
             id: id.into(),

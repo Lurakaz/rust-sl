@@ -136,6 +136,12 @@ pub struct Server {
     pub actual_tick_rate: i32,
     tick_counter: i32,
     tick_start: f64,
+    /// The time a repeatable test sets.
+    #[cfg(feature = "test-support")]
+    pub virtual_time: Option<f64>,
+    /// Every batch handed to the transport, if a test wants to see them.
+    #[cfg(feature = "test-support")]
+    pub tap: Option<Vec<(ConnId, u8, Vec<u8>)>>,
 }
 
 /// `(uint)(1 << i)`: the C# int shift masks the count to 5 bits.
@@ -184,6 +190,10 @@ impl Server {
             actual_tick_rate: 0,
             tick_counter: 0,
             tick_start: 0.0,
+            #[cfg(feature = "test-support")]
+            virtual_time: None,
+            #[cfg(feature = "test-support")]
+            tap: None,
         }
     }
 
@@ -210,6 +220,10 @@ impl Server {
     pub fn begin_frame(&mut self) {
         self.frame += 1;
         self.now = self.start.elapsed().as_secs_f64();
+        #[cfg(feature = "test-support")]
+        if let Some(time) = self.virtual_time {
+            self.now = time;
+        }
     }
 
     /// `RegisterHandler<T>`: messages with ids not registered here (or built in) disconnect.
@@ -955,6 +969,11 @@ impl Server {
             let idx = channel_index(RELIABLE);
             if let Some(mut before) = c.batches[idx].replace(reloaded) {
                 while let Some(batch) = before.next_batch() {
+                    #[cfg(feature = "test-support")]
+                    if let Some(tap) = &mut self.tap {
+                        tap.push((conn, idx as u8, batch.to_vec()));
+                        continue;
+                    }
                     self.net.send(c.peer, idx as u8, CHANNELS[idx], batch);
                 }
             }
@@ -1215,6 +1234,11 @@ impl Server {
         for (idx, slot) in c.batches.iter_mut().enumerate() {
             if let Some(b) = slot {
                 while let Some(batch) = b.next_batch() {
+                    #[cfg(feature = "test-support")]
+                    if let Some(tap) = &mut self.tap {
+                        tap.push((conn, idx as u8, batch.to_vec()));
+                        continue;
+                    }
                     self.net.send(c.peer, idx as u8, CHANNELS[idx], batch);
                 }
             }

@@ -103,7 +103,7 @@ impl Default for Manager {
             queue: Queue::Idle,
             spectators: HashMap::default(),
             units: Vec::new(),
-            shuffle: crate::layout::Random::new(rand::random::<i32>() & i32::MAX),
+            shuffle: crate::layout::Random::new(crate::chance::random::<i32>() & i32::MAX),
             health_tracker: HashMap::default(),
         };
         manager.new_unit(&mut crate::unity_random::stream());

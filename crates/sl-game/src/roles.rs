@@ -308,7 +308,7 @@ impl World {
         count: usize,
         rng: &mut UnityRandom<impl crate::unity_random::Source>,
     ) -> Vec<u32> {
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let now = crate::chance::utc().unix_timestamp();
         // Hold a stable sidecar lock across the ticket file replacement.
         let locked = self
             .ticket_path
@@ -422,7 +422,7 @@ impl World {
         }
         let mut queue: Vec<_> = (0..humans.len()).map(|_| assignment.next_human()).collect();
         // CollectionExtensions.ShuffleList uses its own System.Random.
-        queue.shuffle(&mut rand::thread_rng());
+        queue.shuffle(&mut crate::chance::Chance);
         for role in queue {
             let score = |id: &u32| {
                 let user = self.sessions[id].user.as_ref().unwrap();

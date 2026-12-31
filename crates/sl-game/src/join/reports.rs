@@ -195,7 +195,7 @@ impl Report {
     /// `SubmitReport`: the URL and the DiscordWebhook.
     pub fn webhook<'a>(&self, cfg: &'a sl_config::GameConfig, endpoint: &str) -> (&'a str, String) {
         let url = if self.reporter.is_none() { &cfg.ff_detector_webhook_url } else { &cfg.report_discord_webhook_url };
-        let now = time::OffsetDateTime::now_utc();
+        let now = crate::chance::utc();
         let fields = [
             ("Server Name", cfg.report_server_name.clone()),
             ("Server Endpoint", endpoint.into()),

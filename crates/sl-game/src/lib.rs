@@ -25,6 +25,7 @@ mod auth;
 mod blockers;
 pub use auth::{Moderation, NewPlayer};
 mod cassie;
+mod chance;
 mod pocket;
 mod hazards;
 mod hints;
@@ -77,6 +78,8 @@ mod state;
 mod subroutines;
 #[cfg(test)]
 mod hostile;
+#[cfg(test)]
+mod golden;
 #[cfg(test)]
 mod load;
 #[cfg(test)]

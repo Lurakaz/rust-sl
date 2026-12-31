@@ -1012,7 +1012,7 @@ impl Game for World {
         if !self.auth.config.online_mode {
             let user = format!(
                 "ID_Offline_{n}_{}",
-                time::OffsetDateTime::now_utc().unix_timestamp()
+                crate::chance::utc().unix_timestamp()
             );
             self.publish_id(n, auth::hash_id(&user));
             session.user = Some(user);

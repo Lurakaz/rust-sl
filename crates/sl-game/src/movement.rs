@@ -82,6 +82,8 @@ mod providers;
 mod subcontrollers;
 #[cfg(test)]
 pub(crate) mod replay;
+#[cfg(test)]
+mod record;
 pub use providers::MovementEffect;
 pub(crate) use scp173::SOUND_HIT as SCP173_SOUND_HIT;
 pub(crate) use scp939::{write_hub, Cloud};
