@@ -34,6 +34,8 @@ const MIN_DAMAGE_JOULES: f32 = 15.;
 const DAMAGE_PER_JOULE: f32 = 0.4;
 /// TimeManager "Fixed Timestep".
 const PHYSICS_STEP: f32 = 0.02;
+/// Meters per second. Nothing in the game comes near that.
+const TOP_SPEED: f32 = 1000.;
 /// PickupStandardPhysics.MinWeight.
 const MIN_WEIGHT: f32 = 0.001;
 /// BodyArmorPickup ReleaseVelocity, ReleaseDelay, DotProductThreshold,
@@ -124,7 +126,12 @@ impl Extra {
                 w.write_u16(n);
                 Ok(())
             }),
-            Extra::Jailbird(v) | Extra::Horn(v) | Extra::Candy(v) => {
+            Extra::Jailbird(v) => sync::write_sync_vars(w, initial, 2, dirty, |_, w| {
+                // JailbirdWearState is an int.
+                w.write_i32(v.into());
+                Ok(())
+            }),
+            Extra::Horn(v) | Extra::Candy(v) => {
                 sync::write_sync_vars(w, initial, 2, dirty, |_, w| {
                     w.write_u8(v);
                     Ok(())
@@ -245,6 +252,9 @@ pub(crate) struct Body {
     lifted: Vec<u16>,
 }
 impl Body {
+    fn lost(&self) -> bool {
+        !(self.position + self.velocity + self.angular + self.rotation.coords.xyz()).iter().all(|v| v.is_finite())
+    }
     fn new(position: Vector<f32>, rotation: UnitQuaternion<f32>) -> Self {
         Self {
             collider_id: 0,
@@ -312,7 +322,8 @@ impl Body {
         sl_physics::State {
             position: self.position,
             rotation: self.rotation,
-            velocity: self.velocity,
+            // PhysX looks at everything on the way of a step, and only plugins make things this fast.
+            velocity: self.velocity.cap_magnitude(TOP_SPEED),
             angular: self.angular,
             mass: self.mass,
             sleeping: self.sleeping,
@@ -410,6 +421,8 @@ pub(crate) struct Pickups {
     pub blacklisted: crate::HashSet<u16>,
     pub(super) scratch: Scratch,
     remainder: f32,
+    /// How long radios on the ground have not been charged for.
+    pub(crate) radio_time: f32,
 }
 
 /// WaypointBase.GetRelativeRotation.
@@ -721,6 +734,12 @@ impl World {
         }
         let pickups = &mut self.inventory.pickups;
         pickups.waiting.extend(nets.drain(spawned..).filter_map(|net| pickups.bodies.remove_entry(&net)));
+        // Plugins can put things where no numbers are left to say where that is. Nobody could get them there.
+        let lost: Vec<u32> = nets.iter().copied().filter(|net| self.inventory.pickups.bodies.get(net).is_some_and(Body::lost)).collect();
+        for &net in &lost {
+            self.destroy_pickup(srv, net);
+        }
+        nets.retain(|net| !lost.contains(net));
         for &net in &nets {
             let body = self.inventory.pickups.bodies.get_mut(&net).unwrap();
             // BodyArmorPickup.Update.

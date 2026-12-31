@@ -535,7 +535,8 @@ impl World {
             left -= 1;
             let other = self.read_hub(r).ok()?;
             let pos = self.read_position(r)?;
-            if let Some(other) = other {
+            // A client names everybody once. Others could keep the server busy with a single message.
+            if let Some(other) = other.filter(|other| !claims.contains_key(other)) {
                 reported = reported.or(Some(other));
                 if let Some(pose) = self.backtracked_position(srv, other, pos, 0.4, 0., true) {
                     claims.insert(other, Vector::from(pose));

@@ -422,10 +422,14 @@ impl World {
         if !payload.is_empty() || self.uptime - *last < COIN_RATE_LIMIT {
             return;
         }
-        *last = self.uptime;
+        let before = std::mem::replace(last, self.uptime);
         let (player, item) = (Player(id), api::Item(serial.into()));
         let tails = crate::unity_random::stream().value() >= 0.5;
-        let Some(asked) = ask!(self, srv, PlayerFlippingCoin { player, item, tails }) else { return };
+        let Some(asked) = ask!(self, srv, PlayerFlippingCoin { player, item, tails }) else {
+            // It did not fly, so it can right away.
+            self.inventory.coin_last_use.entry(serial).and_modify(|last| *last = before);
+            return;
+        };
         let mut w = NetworkWriter::with_capacity(7);
         w.write_u16(sl_mirror::message_id(AUTOSYNC));
         w.write_u16(serial);

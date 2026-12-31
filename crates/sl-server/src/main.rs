@@ -198,6 +198,7 @@ async fn main() {
     app.game.set_bootup_time(process_start.elapsed().as_secs_f32());
     localadmin::add_code(localadmin::code::ROUND_RESTART);
     info!("Dedicated host spawned (netId={host}). Waiting for players...");
+    app.game.waiting_for_players(&mut srv);
     // Without LocalAdmin, commands come from the standard input.
     if args.console_port.is_none() {
         std::thread::Builder::new()
@@ -278,8 +279,10 @@ async fn main() {
             match event {
                 query::Event::Connected { key, id } => app.game.query_connected(key, id),
                 query::Event::Authenticated { key, id, rights } => app.game.query_authenticated(key, id, rights),
-                query::Event::Command { line, .. } if line.len() > 1 && line.starts_with('!') => {
-                    info!("{}", server_list.command(&line));
+                query::Event::Command { key, line } if line.len() > 1 && line.starts_with('!') => {
+                    if app.game.query_may_use_console(key) {
+                        info!("{}", server_list.command(&line));
+                    }
                 }
                 query::Event::Command { key, line } => app.game.query_command(&mut srv, key, &line),
                 query::Event::Closed { key } => app.game.query_closed(key),

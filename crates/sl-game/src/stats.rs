@@ -501,6 +501,11 @@ impl World {
         let (role, item, gun) = (self.role_hume(srv, id), self.item_hume(id), self.scp127_hume(id));
         (role.0 + item.0 + gun.0, role.1 + item.1 + gun.1)
     }
+    /// HumeShieldModuleBase.HsMax and HsRegeneration of a role that has a shield.
+    pub(crate) fn role_shield(&self, srv: &Server, id: u32) -> Option<(f32, f32)> {
+        self.hume_module(id)?;
+        Some(self.role_hume(srv, id))
+    }
     fn role_hume(&self, srv: &Server, id: u32) -> (f32, f32) {
         let (Some(hume), Some(stats)) = (self.hume_module(id), self.stats(id)) else {
             return (0., 0.);

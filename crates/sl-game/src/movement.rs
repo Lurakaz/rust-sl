@@ -334,6 +334,10 @@ impl World {
     pub(crate) fn set_motor_velocity(&mut self, id: u32, velocity: [f32; 3]) {
         self.movement.motors.get_mut(&id).unwrap().velocity = velocity;
     }
+    #[cfg(test)]
+    pub(crate) fn set_motor_state(&mut self, id: u32, state: u8) {
+        self.movement.motors.get_mut(&id).unwrap().state = state;
+    }
     /// FpcMotor.CurrentMovementState (PlayerMovementState).
     pub(crate) fn motor_state(&self, id: u32) -> Option<u8> {
         self.movement.motors.get(&id).map(|m| m.state)
@@ -889,6 +893,8 @@ impl World {
                 w.write_bytes(self.movement.spoofed.as_slice());
                 w.write_bytes(&screen);
             }
+            // Somebody hidden looks like somebody dead.
+            None if id != receiver && matches!(resolved, Role::Spectator | Role::Overwatch) => w.write_bytes(self.movement.spoofed.as_slice()),
             None => role.write_spawn_data(w, id == receiver, self.movement.spoofed.as_slice()),
         }
         srv.send_bytes(conn, w.as_slice(), RELIABLE);

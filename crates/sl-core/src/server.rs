@@ -339,11 +339,17 @@ impl Server {
     /// `OnTransportData(peer.Id + 1, data, -1)`.
     pub fn on_transport_data<A: App + ?Sized>(&mut self, peer: PeerId, data: Vec<u8>, app: &mut A) {
         let Some(id) = peer.checked_add(1) else { return };
-        let Some(c) = self.connections.get(&id) else {
-            error!("HandleData Unknown connectionId:{id}");
+        let now = self.now;
+        let Some(c) = self.connections.get_mut(&id) else {
+            debug!("HandleData Unknown connectionId:{id}");
             return;
         };
         if c.disconnecting {
+            return;
+        }
+        if !c.allowance.take(now, 0, data.len()) {
+            warn!("connection({id}) sends more than any client would. Disconnecting.");
+            self.disconnect(id);
             return;
         }
         // Unbatcher.AddBatch
@@ -415,7 +421,7 @@ impl Server {
                 };
                 let start = batch.pos + r.position();
                 if batch.data.len() - start < len {
-                    warn!("Unbatcher: message size {len} exceeds batch remaining; dropping batch from {id}");
+                    debug!("Unbatcher: message size {len} exceeds batch remaining; dropping batch from {id}");
                     break;
                 }
                 batch.pos = start + len;
@@ -427,6 +433,11 @@ impl Server {
                 }
                 let Some(c) = self.connections.get_mut(&id) else { return };
                 if c.disconnecting {
+                    return;
+                }
+                if !c.allowance.take(self.now, 1, 0) {
+                    warn!("connection({id}) sends more messages than any client would. Disconnecting.");
+                    self.disconnect(id);
                     return;
                 }
                 c.remote_time_stamp = batch.timestamp;
@@ -484,7 +495,7 @@ impl Server {
             app.on_ready(self, conn);
         } else if id == AddPlayerMessage::id() {
             if self.connections.get(&conn).is_some_and(|c| c.identity.is_some()) {
-                error!("There is already a player for this connection.");
+                debug!("There is already a player for this connection.");
             } else {
                 app.on_add_player(self, conn);
             }
@@ -517,11 +528,11 @@ impl Server {
             return;
         };
         if app.command_requires_authority(m.function_hash) && identity.owner != Some(conn) {
-            warn!("Command for object without authority [netId={}]", m.net_id);
+            debug!("Command for object without authority [netId={}]", m.net_id);
             return;
         }
         if m.component_index as usize >= identity.components.len() {
-            warn!("Component [{}] not found for [netId={}]", m.component_index, m.net_id);
+            debug!("Component [{}] not found for [netId={}]", m.component_index, m.net_id);
             return;
         }
         app.on_command(self, conn, m.net_id, m.component_index, m.function_hash, m.payload.unwrap_or(&[]));
@@ -530,7 +541,7 @@ impl Server {
     fn on_entity_state_message<A: App + ?Sized>(&mut self, conn: ConnId, m: EntityStateMessage<'_>, app: &mut A) {
         let Some(identity) = self.spawned.get(&m.net_id) else { return };
         if identity.owner != Some(conn) {
-            warn!("EntityStateMessage from connection({conn}) for {} without authority.", m.net_id);
+            debug!("EntityStateMessage from connection({conn}) for {} without authority.", m.net_id);
             return;
         }
         let components: Vec<sl_mirror::sync::Component> = identity

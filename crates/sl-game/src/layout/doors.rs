@@ -1406,14 +1406,18 @@ impl World {
         }
         let (by, door) = (Player(player), api::Door(i as u32));
         let asked = ask!(self, srv, PlayerInteractingDoor { player: by, door, can_open: permitted && !locked });
-        let Some(can_open) = asked.map(|e| e.can_open) else { return };
+        // A door that is locked says so, even if a plugin refused.
+        let refused = asked.is_none();
+        let Some(can_open) = asked.map(|e| e.can_open).or(locked.then_some(false)) else { return };
         if locked && !can_open {
             if self.doors.list[i].denied <= 0. {
                 self.doors.list[i].denied = DENIED_COOLDOWN;
                 self.lock_bypass_denied(srv, i);
                 self.permission_used(srv, callback, false, &self.door_requester(i));
             }
-            tell!(self, srv, PlayerInteractedDoor { player: by, door, can_open });
+            if !refused {
+                tell!(self, srv, PlayerInteractedDoor { player: by, door, can_open });
+            }
             return;
         }
         if !self.doors.allow_interacting(i) {

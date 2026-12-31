@@ -718,7 +718,7 @@ impl World {
         }
         // CassieAnnouncement.OnStartedPlaying.
         let scale = a.glitch_scale * if self.warhead.detonated { 2. } else { 1. };
-        a.payload.content = glitchify(&a.payload.content, scale).to_uppercase();
+        a.payload.content = crate::plugins::fit(&glitchify(&a.payload.content, scale).to_uppercase()).to_owned();
         let total = duration(&a.payload);
         self.cassie.finish_time = now + total;
         self.cassie.next_time = self.cassie.finish_time + f64::from(a.cooldown());

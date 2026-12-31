@@ -89,6 +89,7 @@ pub struct World {
     /// Identity and component of the ServerConfigSynchronizer.
     pub(crate) config_sync: Option<(u32, usize)>,
     pub(crate) permissions: crate::permissions::Permissions,
+    pub(crate) guesses: crate::join::Guesses,
     pub(crate) auth: Auth,
     pub(crate) defined_settings: HashMap<(u8, i32), usize>,
     pub(crate) pending_settings: HashMap<sl_core::ConnId, crate::incoming::Settings>,
@@ -105,6 +106,8 @@ pub struct World {
     pub(crate) deaths: crate::death::Deaths,
     pub(crate) intercom: crate::voice::Intercom,
     pub(crate) landlines: crate::landline::Landlines,
+    /// The radios the last packet sounds from.
+    pub(crate) radio_sounds: Vec<[f32; 3]>,
     pub(crate) audio_logs: Vec<crate::audio_log::AudioLog>,
     pub(crate) snowpiles: Vec<crate::snowpile::Snowpile>,
     pub(crate) mouse: Option<crate::mouse::Mouse>,
@@ -170,6 +173,7 @@ impl World {
             new_players: Vec::new(),
             title_in: 0.,
             permissions: crate::permissions::Permissions::load(&Default::default()),
+            guesses: Default::default(),
             auth: Auth {
                 config,
                 preauth,
@@ -190,6 +194,7 @@ impl World {
             inventory: Default::default(),
             intercom: Default::default(),
             landlines: Default::default(),
+            radio_sounds: Vec::new(),
             audio_logs: Vec::new(),
             snowpiles: Vec::new(),
             mouse: None,
@@ -316,6 +321,7 @@ impl World {
         self.holiday = old.holiday;
         self.scene_config = old.scene_config;
         self.permissions = old.permissions;
+        self.guesses = old.guesses;
         self.auth = old.auth;
         self.defined_settings = old.defined_settings;
         self.pending_settings = old.pending_settings;

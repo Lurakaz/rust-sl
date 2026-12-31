@@ -457,7 +457,9 @@ impl World {
             Kind::Scp939 { hit, .. } => self.layout.absolute(hit.waypoint, hit.relative).map(Vector::from),
             _ => None,
         };
-        let mut rig = Rig::new(body.role, asset, root, Vector::from(body.scale).mean());
+        // One as large as the map, or a point, would take the simulation forever.
+        let scale = Vector::from(body.scale).mean().clamp(0.05, 10.);
+        let mut rig = Rig::new(body.role, asset, root, scale);
         if let Some(rig) = &mut rig {
             rig.process(&body.handler, at, hit);
         }

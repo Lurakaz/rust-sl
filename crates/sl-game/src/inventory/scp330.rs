@@ -364,6 +364,10 @@ impl World {
         let Some(&kind) = self.bag_candies(serial).get(index) else {
             return;
         };
+        let (player, item) = (Player(id), sl_plugin::api::Item(serial.into()));
+        if !allowed!(self, srv, PlayerUsingItem { player, item, kind: ItemType::SCP330 }) {
+            return;
+        }
         if let Some(bag) = self.inventory.scp330.bags.get_mut(&serial) {
             bag.selected = index as i32;
         }

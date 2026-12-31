@@ -94,8 +94,8 @@ fn message(hint: Hint) -> NetworkWriter {
     };
     let mut w = NetworkWriter::new();
     w.write_u16(message_id(MESSAGE));
-    // HintType.Translation, then DisplayableObject.DurationScalar.
-    w.write_u8(0);
+    // HintMessageTypes.TranslationHint, then DisplayableObject.DurationScalar.
+    w.write_u8(2);
     w.write_f32(if pulses.is_some() { 2. } else { 1.5 });
     if let Some(count) = pulses {
         w.write_i32(1);
@@ -119,6 +119,7 @@ fn message(hint: Hint) -> NetworkWriter {
 fn text_message(text: &str, seconds: f32) -> NetworkWriter {
     let mut w = NetworkWriter::new();
     w.write_u16(message_id(MESSAGE));
+    // HintMessageTypes.TextHint.
     w.write_u8(1);
     w.write_f32(seconds);
     w.write_i32(0);

@@ -362,28 +362,21 @@ impl Chamber {
         }
         Pose::from_parts(start.lerp(&end, distance).into(), a.nlerp(&b, turn))
     }
-    fn accepts(&self, target: u32, panel: u8, player: Point<f32>) -> bool {
-        if self.prefab.arrival_level.is_some()
-            || self.elapsed.is_some()
-            || self.queued.is_some()
-            || self.stops.len() < 2
-            || self.stops[self.to].locks != 0
-        {
-            return false;
-        }
-        let near = |id: u8, p: Point<f32>| {
-            id == panel && (p - player).norm_squared() <= (2.42f32 * 1.4).powi(2)
+    /// IsReadyForUserInput. The lifts of small waves never are.
+    fn ready(&self) -> bool {
+        self.prefab.arrival_level.is_none() && self.elapsed.is_none() && self.queued.is_none()
+    }
+    /// The panel a request means, the closest one with its number, and the locks of the door it belongs to if it is not inside.
+    fn panel(&self, target: u32, panel: u8, player: Point<f32>) -> Option<(Point<f32>, Option<u16>)> {
+        let closest = |places: &mut dyn Iterator<Item = Point<f32>>| {
+            places.min_by(|a, b| (a - player).norm_squared().total_cmp(&(b - player).norm_squared()))
         };
         if target == self.net {
-            return self
-                .prefab
-                .panels
-                .iter()
-                .any(|&(id, _, p)| near(id, self.pose * Point::from(p)));
+            let panels = self.prefab.panels.iter().filter(|p| p.0 == panel);
+            return closest(&mut panels.map(|&(_, _, p)| self.pose * Point::from(p))).map(|p| (p, None));
         }
-        self.stops
-            .iter()
-            .any(|s| s.net == target && s.locks == 0 && s.panels.iter().any(|&(id, p)| near(id, p)))
+        let stop = self.stops.iter().find(|s| s.net == target)?;
+        closest(&mut stop.panels.iter().filter(|p| p.0 == panel).map(|p| p.1)).map(|p| (p, Some(stop.locks)))
     }
 }
 
@@ -756,22 +749,22 @@ impl World {
         }
     }
 
+    /// ElevatorDoor.ServerInteract and ElevatorChamber.ServerInteract.
     pub(crate) fn interact_elevator(&mut self, srv: &mut Server, player: u32, target: u32, panel: u8) {
-        if !self.movement.active(player) {
+        let Some(at) = srv.identity(player).map(|id| Point::from(id.position)) else {
+            return;
+        };
+        let lifts = self.layout.elevators.iter().enumerate();
+        let Some((index, (point, outside))) = lifts.filter(|(_, c)| c.stops.len() >= 2).find_map(|(i, c)| Some((i, c.panel(target, panel, at)?))) else {
+            return;
+        };
+        if !self.verify_facility_interaction(srv, player, point.into()) {
             return;
         }
-        let Some(id) = srv.identity(player) else {
-            return;
-        };
-        let Some(index) = self
-            .layout
-            .elevators
-            .iter()
-            .position(|c| c.accepts(target, panel, id.position.into()))
-        else {
-            return;
-        };
         let c = &self.layout.elevators[index];
+        if !c.ready() || c.stops[c.to].locks != 0 || outside.is_some_and(|locks| locks != 0) {
+            return;
+        }
         let destination = (c.to + 1) % c.stops.len();
         self.set_movement_effect(player, crate::MovementEffect::Invisible, 0);
         let (by, elevator) = (Player(player), Elevator(index as u32));

@@ -575,7 +575,7 @@ impl World {
     }
 
     /// RainbowTaste.CurrentMultiplier.
-    fn rainbow_multiplier(&self, id: u32) -> f32 {
+    pub(super) fn rainbow_multiplier(&self, id: u32) -> f32 {
         [1., 0.6, 0.4, 0.35][usize::from(self.effect(id, RAINBOW_TASTE)).min(3)]
     }
 

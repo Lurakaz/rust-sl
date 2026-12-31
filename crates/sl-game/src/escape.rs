@@ -50,6 +50,10 @@ impl World {
             let Some(asked) = ask!(self, srv, PlayerEscaping { player, old, role, scenario: kind }) else {
                 continue;
             };
+            let (scenario, kind) = (asked.scenario as u8, asked.scenario);
+            if kind == EscapeScenario::None {
+                continue;
+            }
             if let Some(s) = self.sessions.get(&id) {
                 let mut w = NetworkWriter::new();
                 w.write_u16(message_id(MESSAGE));

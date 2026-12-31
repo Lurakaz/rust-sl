@@ -282,7 +282,7 @@ impl Random {
     }
     pub(crate) fn new(seed: i32) -> Self {
         let mut state = [0; 56];
-        let mut last = 161803398 - seed;
+        let mut last = 161803398 - seed.checked_abs().unwrap_or(i32::MAX);
         state[55] = last;
         let mut next = 1;
         for i in 1..55 {
@@ -757,6 +757,12 @@ impl Layout {
         }
         id
     }
+    pub(crate) fn change_toy_waypoint(&mut self, id: u8, pose: geometry::Pose, bounds: Vec3, priority: f32) {
+        if let Some(waypoint) = self.toy_waypoints.iter_mut().find(|w| w.id == id) {
+            waypoint.pose = pose;
+            waypoint.claim = Claim::Toy(bounds, priority);
+        }
+    }
     pub(crate) fn remove_toy_waypoint(&mut self, id: u8) {
         self.toy_waypoints.retain(|w| w.id != id);
     }
@@ -1173,6 +1179,7 @@ impl World {
         let chambers = self.layout.build_scene();
         let stream = std::mem::take(&mut self.layout.stream);
         self.inventory.lockers = Default::default();
+        self.inventory.distributor = Default::default();
         self.teslas = Default::default();
         self.intercom = Default::default();
         self.landlines = Default::default();
@@ -1214,6 +1221,10 @@ fn seeded_layout_and_spawn_anchors() {
         [rng.sample(), rng.sample(), rng.sample()],
         [534011718, 237820880, 1002897798]
     );
+    // A plugin may choose any number. System.Random takes it without its sign.
+    for (seed, same) in [(-7, 7), (i32::MIN, i32::MAX), (i32::MIN + 1, i32::MAX)] {
+        assert_eq!(Random::new(seed).sample(), Random::new(same).sample());
+    }
     for seed in (1..=256).chain([123456, i32::MAX]) {
         let mut layout = Layout::generate(seed);
         assert!(layout.waypoints.len() <= 224);

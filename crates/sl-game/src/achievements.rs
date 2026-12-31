@@ -493,6 +493,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_kill_right_after_being_invisible_counts() {
+        use crate::inventory::effects::index::INVISIBLE;
+        let mut l = Lobby::new(2, Default::default()).await;
+        let [a, b] = l.players[..] else { unreachable!() };
+        l.set_role(a, Role::Scientist);
+        for expected in [false, true, false] {
+            l.set_role(b, Role::ClassD);
+            if expected {
+                for intensity in [1, 0] {
+                    l.world.server_set_effect(a, INVISIBLE, intensity);
+                    l.world.update_item_effects(&mut l.server, 0.02);
+                }
+            }
+            sent(&mut l);
+            let handler = DamageHandler::new(gun(ItemType::GunE11SR), 50., l.world.footprint(a));
+            l.world.kill_player(&mut l.server, b, handler);
+            assert_eq!(sent(&mut l).contains(&(a, HatsOffToYou)), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn kills_unlock_the_achievements_of_their_handlers() {
         let mut l = Lobby::new(3, Default::default()).await;
         let [a, b, c] = l.players[..] else { unreachable!() };

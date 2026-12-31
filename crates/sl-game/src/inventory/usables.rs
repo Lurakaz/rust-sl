@@ -387,7 +387,13 @@ impl World {
                 | SCP559 => {
                     kind == SCP500
                 }
-                BLEEDING => kind == Medkit,
+                BLEEDING => {
+                    // Bleeding.IsHealable.
+                    if kind == SCP500 {
+                        self.calm_bleeding(id);
+                    }
+                    kind == Medkit
+                }
                 BURNED => matches!(kind, Medkit | SCP500),
                 CONCUSSED => matches!(kind, SCP500 | Adrenaline | Painkillers),
                 CARDIAC_ARREST => matches!(kind, SCP500 | Adrenaline),
