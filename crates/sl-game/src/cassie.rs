@@ -107,7 +107,7 @@ impl Payload {
     /// CassieTtsPayload.WriteSelf, prefixed with the message id.
     pub fn message(&self) -> NetworkWriter {
         let mut w = NetworkWriter::new();
-        w.write_u16(message_id(MESSAGE));
+        w.write_u16(const { message_id(MESSAGE) });
         w.write_string(Some(&self.content)).expect("CASSIE text");
         let mode = match self.subtitles {
             Subtitles::None => 0,

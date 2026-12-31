@@ -98,7 +98,7 @@ impl Default for Radio {
 impl Radio {
     fn status(self, id: u32) -> NetworkWriter {
         let mut w = NetworkWriter::new();
-        w.write_u16(message_id("InventorySystem.Items.Radio.RadioStatusMessage"));
+        w.write_u16(const { message_id("InventorySystem.Items.Radio.RadioStatusMessage") });
         w.write_i8(if self.enabled { self.range as i8 } else { -1 });
         w.write_u8(self.battery.round_ties_even() as u8);
         w.write_u32(id);
@@ -659,7 +659,7 @@ impl World {
             }
             if resolved != previous {
                 w.reset();
-                w.write_u16(message_id(MESSAGE));
+                w.write_u16(const { message_id(MESSAGE) });
                 PlayerId(speaker as i32).write_to(&mut w).unwrap();
                 w.write_u8(resolved);
                 w.write_u16(data.len() as u16);

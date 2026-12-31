@@ -120,6 +120,9 @@ async fn golden_round() {
     l.server.tap = Some(Vec::new());
     let mut rng = rand::rngs::StdRng::seed_from_u64(number ^ 0xC11E);
     let mut trace = Trace::new("golden_round");
+    if setting("PREPARE", 0) > 0 {
+        crate::prepare();
+    }
     let fpc = message_id("PlayerRoles.FirstPersonControl.NetworkMessages.FpcFromClientMessage");
     let noclip = message_id("PlayerRoles.FirstPersonControl.NetworkMessages.FpcNoclipToggleMessage");
     let voice = message_id(crate::voice::MESSAGE);
@@ -230,3 +233,25 @@ async fn golden_round() {
     }
 }
 
+/// How long it takes to prepare everything a round can need: cargo test … preparing --ignored --nocapture.
+#[test]
+#[ignore]
+fn preparing() {
+    let mut last = std::time::Instant::now();
+    let mut done = |what| {
+        eprintln!("{what}: {:.1?}", last.elapsed());
+        last = std::time::Instant::now();
+    };
+    crate::movement::prepare();
+    done("movement");
+    crate::inventory::prepare();
+    done("inventory");
+    crate::layout::rigs::prepare();
+    done("rigs");
+    crate::death::prepare();
+    done("death");
+    crate::toys::prepare();
+    done("toys");
+    crate::layout::geometry::prepare();
+    done("geometry");
+}

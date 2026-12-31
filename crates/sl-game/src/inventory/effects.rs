@@ -871,7 +871,7 @@ use crate::damage::Kind;
         self.stats_mut(id).kill_all_ahp();
         self.server_set_effect(id, ANTI_SCP207, 0);
         let mut w = NetworkWriter::with_capacity(14);
-        w.write_u16(message_id(BREAK));
+        w.write_u16(const { message_id(BREAK) });
         let p = srv.identity(id).map_or([0.; 3], |i| i.position);
         for c in p {
             w.write_f32(c);

@@ -149,6 +149,10 @@ impl Landlines {
     pub(crate) fn position(&self, phone: usize) -> Vec3 {
         self.phones[phone].position
     }
+    /// Nobody is `connected`.
+    pub(crate) fn idle(&self) -> bool {
+        self.users.len() < 2
+    }
     /// LandlineCallManager.GetConnectionBetweenPlayers.
     pub(crate) fn connected(&self, a: u32, b: u32) -> bool {
         self.users.len() > 1 && [a, b].iter().all(|&h| self.users.iter().any(|u| u.hub == h))
@@ -276,7 +280,7 @@ impl World {
             return;
         };
         let mut w = NetworkWriter::new();
-        w.write_u16(message_id(SYNC));
+        w.write_u16(const { message_id(SYNC) });
         crate::state::PlayerId(player).write_to(&mut w).unwrap();
         w.write_i8(code);
         for s in self.sessions.values() {

@@ -278,7 +278,7 @@ impl World {
     pub(crate) fn role_pack(&mut self, srv: &Server, receiver: u32) -> NetworkWriter {
         let ids = self.hub_ids();
         let mut w = NetworkWriter::new();
-        w.write_u16(message_id("PlayerRoles.RoleSyncInfoPack"));
+        w.write_u16(const { message_id("PlayerRoles.RoleSyncInfoPack") });
         w.write_u16(ids.len() as u16);
         let gameplay = self.sessions[&receiver].permissions & 0x800 != 0;
         for id in ids {

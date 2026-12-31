@@ -138,6 +138,11 @@ impl Template {
     }
 }
 
+pub(crate) fn prepare() {
+    template(ItemType::None);
+    keycards::prepare();
+    pickups::shapes::prepare();
+}
 pub(crate) fn template(item: ItemType) -> Option<&'static Template> {
     static DATA: OnceLock<HashMap<i32, Template>> = OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("../../../data/items.json")).unwrap())
@@ -431,7 +436,7 @@ impl World {
             return;
         };
         let mut w = NetworkWriter::with_capacity(7);
-        w.write_u16(sl_mirror::message_id(AUTOSYNC));
+        w.write_u16(const { sl_mirror::message_id(AUTOSYNC) });
         w.write_u16(serial);
         w.write_u8(kind);
         w.write_u8(1);

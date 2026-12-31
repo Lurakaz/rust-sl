@@ -198,6 +198,16 @@ pub(crate) struct Chamber {
     inner: Option<Inner>,
     /// How the sequence animation displaces the waypoint.
     carried: Pose,
+    /// The square of the distance from `pose` up to which it can hold anything.
+    reach: f32,
+}
+impl Prefab {
+    fn reach(&self) -> f32 {
+        // The curve that shrinks the bounds stays below two.
+        let scale = self.stop_scale.unwrap_or([1.; 3]).into_iter().fold(self.length_scale.unwrap_or(1.).abs().max(1.), |a, b| a * b.abs().max(1.));
+        let reach = Vector::from(self.center).norm() + Vector::from(self.half).norm() * scale * 2. + 0.1;
+        reach * reach
+    }
 }
 impl Chamber {
     /// ElevatorAutoReturn sits on the chambers of SCP-914 and the cargo lift.
@@ -306,6 +316,9 @@ impl Chamber {
     }
     pub(super) fn relative(&self, pos: Vec3, yaw: f32) -> Option<SpawnPoint> {
         let p = Point::from(pos);
+        if (self.pose.translation.vector - p.coords).norm_squared() > self.reach {
+            return None;
+        }
         let local = self.pose.inverse_transform_point(&p) - Point::from(self.prefab.center);
         let half = self.extents();
         if (0..3).any(|i| local[i].abs() > half[i]) {
@@ -468,6 +481,10 @@ impl Layout {
             None => yaw - self.anchor_yaw(id),
         }
     }
+    /// Some `waypoint_delta` is not nothing.
+    pub(crate) fn any_waypoint_moved(&self) -> bool {
+        self.elevators.iter().any(|e| e.delta.is_some())
+    }
     /// The motion of a movable waypoint in the last frame.
     pub(crate) fn waypoint_delta(&self, id: u8) -> Option<Pose> {
         self.elevator(id)?.delta
@@ -613,6 +630,7 @@ impl World {
                 delta: None,
                 inner,
                 carried: Pose::identity(),
+                reach: p.reach(),
             };
             chamber.set_inner(true);
             self.layout.elevators.push(chamber);
@@ -766,7 +784,6 @@ impl World {
             return;
         }
         let destination = (c.to + 1) % c.stops.len();
-        self.set_movement_effect(player, crate::MovementEffect::Invisible, 0);
         let (by, elevator) = (Player(player), Elevator(index as u32));
         if allowed!(self, srv, PlayerInteractingElevator { player: by, elevator }) {
             self.move_chamber(index, destination);
@@ -841,12 +858,13 @@ impl World {
         (c.to, c.phase) = (0, Phase::Arriving);
     }
     pub(crate) fn update_elevators(&mut self, srv: &mut Server, dt: f32) {
-        let anchors: Vec<Pose> = self.layout.elevators.iter().map(Chamber::anchor).collect();
+        // One that waits does not move in this frame.
+        let anchors: Vec<_> = self.layout.elevators.iter().map(|c| c.elapsed.map(|_| c.anchor())).collect();
         self.move_elevators(srv, dt);
         self.animate_elevators(dt);
         for (c, before) in self.layout.elevators.iter_mut().zip(anchors) {
             // ElevatorWaypoint.OnMoved.
-            if c.delta.is_some() {
+            if let (Some(_), Some(before)) = (c.delta, before) {
                 c.delta = Some(c.anchor() * before.inverse());
             }
         }

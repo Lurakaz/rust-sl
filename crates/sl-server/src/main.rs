@@ -32,6 +32,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 /// The part of the wait for the next frame that is precise.
 const PRECISE_WAIT: Duration = Duration::from_millis(25);
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     // Before there is another thread or much memory.
     sl_netlib::small_pages();
@@ -169,7 +172,9 @@ async fn run() {
         _ => world,
     };
     let mut world = world;
-    sl_game::prepare_physics();
+    if let Err(e) = std::thread::Builder::new().name("preparing".into()).spawn(sl_game::prepare) {
+        warn!("Nothing is prepared ahead: {e}");
+    }
     if query.is_some() {
         world.start_query();
     }

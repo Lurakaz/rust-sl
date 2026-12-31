@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 /// SubtitleMessageExtensions.WriteSubtitleMessage for a single part.
 pub(crate) fn subtitle(kind: u8, argument: Option<&str>) -> NetworkWriter {
     let mut w = NetworkWriter::new();
-    w.write_u16(sl_mirror::message_id("Subtitles.SubtitleMessage"));
+    w.write_u16(const { sl_mirror::message_id("Subtitles.SubtitleMessage") });
     w.write_u8(1);
     w.write_bool(argument.is_some());
     if let Some(arg) = argument {

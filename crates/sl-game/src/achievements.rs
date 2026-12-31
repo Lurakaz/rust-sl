@@ -101,7 +101,7 @@ impl World {
             return;
         };
         let mut w = NetworkWriter::new();
-        w.write_u16(message_id("Achievements.AchievementManager+AchievementMessage"));
+        w.write_u16(const { message_id("Achievements.AchievementManager+AchievementMessage") });
         w.write_u8(name as u8);
         srv.send_bytes(session.conn, w.as_slice(), RELIABLE);
         #[cfg(test)]

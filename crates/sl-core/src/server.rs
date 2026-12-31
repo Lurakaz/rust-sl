@@ -4,7 +4,7 @@
 //! game update, then `late_update` (`NetworkLateUpdate`: broadcast + flush at `sendInterval`).
 use crate::connection::{Connection, PING_INTERVAL};
 use crate::identity::{Identity, Visibility};
-use crate::{ConnId, CHANNELS, RELIABLE, UNRELIABLE};
+use crate::{ConnId, IdMap, CHANNELS, RELIABLE, UNRELIABLE};
 use sl_mirror::batching::max_message_overhead;
 use sl_mirror::compression::{compress_var_uint, decompress_var_uint};
 use sl_mirror::messages::*;
@@ -19,6 +19,10 @@ use tracing::{debug, error, warn};
 pub trait EntityStore {
     /// Install component state before the first observer receives its spawn.
     fn on_spawned(&mut self, _identity: &Identity) {}
+    /// Fills in the ids of all objects that may have changes, in any order, or returns false if the store does not know.
+    fn changed(&mut self, _ids: &mut Vec<u32>) -> bool {
+        false
+    }
     /// `syncVarDirtyBits | syncObjectDirtyBits != 0`.
     fn has_changes(&self, net_id: u32, component: usize) -> bool;
     /// `OnSerialize(writer, initialState)` body, without the safety byte.
@@ -121,12 +125,14 @@ pub struct Server {
     now: f64,
     frame: u64,
     last_send_time: f64,
-    connections: BTreeMap<ConnId, Connection>,
+    connections: IdMap<ConnId, Connection>,
     pending: BTreeMap<ConnId, std::collections::VecDeque<PendingBatch>>,
-    spawned: BTreeMap<u32, Identity>,
+    spawned: IdMap<u32, Identity>,
     next_net_id: u32,
     /// Given to the next spawn instead of a new id.
     reserved_net_id: Option<u32>,
+    /// Reused by `serialize_changes`.
+    changed: Vec<u32>,
     /// `DummyNetworkConnection._idGenerator` (static, counts down from 65535).
     next_dummy_id: ConnId,
     /// Registered handler ids -> `requireAuthentication`.
@@ -181,11 +187,12 @@ impl Server {
             now: 0.0,
             frame: 0,
             last_send_time: 0.0,
-            connections: BTreeMap::new(),
+            connections: IdMap::default(),
             pending: BTreeMap::new(),
-            spawned: BTreeMap::new(),
+            spawned: IdMap::default(),
             next_net_id: 1,
             reserved_net_id: None,
+            changed: Vec::new(),
             next_dummy_id: 65535,
             handlers: std::collections::HashMap::new(),
             is_loading_scene: false,
@@ -737,7 +744,7 @@ impl Server {
 
     // ---- identities ----------------------------------------------------------------------
 
-    pub fn spawned(&self) -> &BTreeMap<u32, Identity> {
+    pub fn spawned(&self) -> &IdMap<u32, Identity> {
         &self.spawned
     }
 
@@ -1183,11 +1190,11 @@ impl Server {
             }
         }
         let changes = self.serialize_changes(&ready, store);
+        for &id in &ready {
+            self.send(id, &TimeSnapshotMessage, UNRELIABLE);
+        }
+        self.broadcast_changes(&ready, &changes);
         for id in ids {
-            if ready.binary_search(&id).is_ok() {
-                self.send(id, &TimeSnapshotMessage, UNRELIABLE);
-                self.broadcast_to_connection(id, &changes);
-            }
             self.update_connection(id);
         }
     }
@@ -1197,7 +1204,16 @@ impl Server {
         let now = self.now;
         let (mut owner_w, mut obs_w) = (NetworkWriter::new(), NetworkWriter::new());
         let mut written = Vec::new();
-        for identity in self.spawned.values_mut() {
+        let mut changed = std::mem::take(&mut self.changed);
+        changed.clear();
+        if store.changed(&mut changed) {
+            changed.sort_unstable();
+        } else {
+            changed.clear();
+            changed.extend(self.spawned.keys());
+        }
+        for id in &changed {
+            let Some(identity) = self.spawned.get_mut(id) else { continue };
             if !identity.observers.iter().any(|o| ready.binary_search(o).is_ok()) {
                 continue;
             }
@@ -1209,6 +1225,7 @@ impl Server {
                 written.push((identity.net_id, identity.owner, of(&owner_w), of(&obs_w)));
             }
         }
+        self.changed = changed;
         let pack = |net_id, payload: Vec<u8>| {
             let msg = EntityStateMessage { net_id, payload: Some(&payload) };
             if payload.is_empty() { None } else { self.pack(&msg, RELIABLE) }
@@ -1224,16 +1241,22 @@ impl Server {
             .collect()
     }
 
-    /// `NetworkServer.BroadcastToConnection`.
-    fn broadcast_to_connection(&mut self, conn: ConnId, changes: &[Change]) {
+    /// `NetworkServer.BroadcastToConnection` for all of them at once. Each gets the changes in the same order as from there.
+    fn broadcast_changes(&mut self, ready: &[ConnId], changes: &[Change]) {
         let now = self.now;
         for change in changes {
-            let bytes = if change.owner == Some(conn) { &change.to_owner } else { &change.to_observers };
-            let Some(bytes) = bytes else { continue };
-            if self.connections.get(&conn).is_some_and(|c| c.observing.contains(&change.net_id)) {
+            let Some(observers) = self.spawned.get_mut(&change.net_id).map(|i| std::mem::take(&mut i.observers)) else {
+                continue;
+            };
+            for &conn in observers.iter().filter(|c| ready.binary_search(c).is_ok()) {
+                let bytes = if change.owner == Some(conn) { &change.to_owner } else { &change.to_observers };
+                let Some(bytes) = bytes else { continue };
                 if let Some(b) = self.outgoing(conn, RELIABLE) {
                     b.add_message(bytes, now);
                 }
+            }
+            if let Some(identity) = self.spawned.get_mut(&change.net_id) {
+                identity.observers = observers;
             }
         }
     }
@@ -1386,8 +1409,8 @@ mod tests {
                 while c.batches[0].as_mut().is_some_and(|b| b.next_batch().is_some()) {}
             }
             let changes = srv.serialize_changes(&[owner, other], store);
+            srv.broadcast_changes(&[owner, other], &changes);
             [owner, other, loading].map(|conn| {
-                srv.broadcast_to_connection(conn, &changes);
                 let batches = srv.connections.get_mut(&conn).unwrap().batches[0].as_mut();
                 // A batch starts with its timestamp, and each message with its size.
                 batches.and_then(|b| b.next_batch()).map(|b| b[8..].to_vec())

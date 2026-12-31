@@ -380,7 +380,7 @@ impl World {
     }
     /// `ServerShutdown.Shutdown`.
     pub fn broadcast_shutdown(&self, srv: &mut Server) {
-        self.send_to_ready(srv, &sl_mirror::message_id("ServerShutdown+ServerShutdownMessage").to_le_bytes());
+        self.send_to_ready(srv, &const { sl_mirror::message_id("ServerShutdown+ServerShutdownMessage") }.to_le_bytes());
     }
 
     /// `RoundRestart._bootupTime`: seconds from process start to the first server start,

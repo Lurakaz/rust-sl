@@ -636,6 +636,66 @@ async fn items_and_ammo_only_change_hands() {
     }
 }
 
+/// How long the server is busy with what a single client can send, by kind: what takes long could stop everybody else.
+/// Run it with `--release --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "measures"]
+async fn cost_of_messages() {
+    let setting = |name: &str, default| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default);
+    let (rounds, seed) = (setting("ROUNDS", 400), setting("SEED", 0));
+    let mut hostile = Hostile::new(seed, Default::default()).await;
+    let mut costs: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+    let mut slowest: std::collections::HashMap<String, (u64, String)> = Default::default();
+    // Like the server does before anybody joins.
+    crate::prepare();
+    for round in 0..rounds {
+        if hostile.connected() < ROLES.len() / 2 {
+            hostile = Hostile::new(seed + 1000 + round, Default::default()).await;
+        } else if round % 50 == 49 {
+            hostile.respawn();
+        }
+        hostile.learn();
+        for _ in 0..200 {
+            hostile.sent.clear();
+            // Whoever asks first in a frame has the moved doors sorted in, which is not the fault of a message.
+            hostile.lobby.world.layout.scene.obstructed([0.; 3], [0., 1., 0.], crate::layout::geometry::VISION);
+            let start = std::time::Instant::now();
+            hostile.act_as_player();
+            let took = start.elapsed().as_nanos() as u64;
+            // By the first words, without who sent it. Of abilities and items also by the role and the kind.
+            let Some(sent) = hostile.sent.first() else { continue };
+            let words: Vec<_> = sent.split(' ').skip(1).collect();
+            let what = match words[0] {
+                "cmd" => words[..3].join(" "),
+                id if id.parse() == Ok(message_id("PlayerRoles.Subroutines.SubroutineMessage")) => [&words[..words.len().min(2)], words.get(3..4).unwrap_or_default()].concat().join(" "),
+                id if id.parse() == Ok(message_id(crate::inventory::AUTOSYNC)) => [&words[..1], words.get(3..4).unwrap_or_default()].concat().join(" "),
+                id if id.parse::<u16>().is_ok() || id.starts_with('.') => id.to_owned(),
+                _ => continue,
+            };
+            let took = took / hostile.sent.len() as u64;
+            let slow = slowest.entry(what.clone()).or_default();
+            if costs.contains_key(&what) && took > slow.0 {
+                *slow = (took, hostile.sent.join(" / "));
+            }
+            costs.entry(what).or_default().push(took);
+        }
+        hostile.frame();
+    }
+    let mut table: Vec<_> = costs.into_iter().map(|(what, mut c)| {
+        c.sort_unstable();
+        // The first of its kind may have to read a file.
+        (c[c.len().saturating_sub(3)], c[c.len() * 99 / 100], c[c.len() / 2], c.len(), what)
+    }).collect();
+    table.sort_unstable_by(|a, b| b.cmp(a));
+    let names: std::collections::HashMap<u16, usize> = crate::incoming::handlers().into_iter().enumerate().map(|(i, (id, _))| (id, i)).collect();
+    for (max, late, middle, count, what) in table.iter().take(setting("LINES", 60) as usize) {
+        let kind = what.split(' ').next().and_then(|n| n.parse().ok()).and_then(|id| names.get(&id)).map_or(String::new(), |i| format!("[{i}]"));
+        println!("{:>9.1} us third {:>8.1} us p99 {:>7.1} us middle {count:>6} x {kind} {what}", *max as f64 / 1e3, *late as f64 / 1e3, *middle as f64 / 1e3);
+        if *max > 200_000 {
+            println!("          {}", slowest[what].1);
+        }
+    }
+}
 
 /// Which events hostile players bring about, all of them in one of these roles and far away from everything if `apart`.
 async fn events_of(roles: &[Role], apart: bool, rounds: u64, seed: u64) -> std::collections::BTreeMap<&'static str, usize> {

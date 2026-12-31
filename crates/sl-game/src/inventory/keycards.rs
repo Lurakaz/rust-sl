@@ -82,6 +82,9 @@ enum Detail {
     PredefinedWear,
     TranslatedLabel,
 }
+pub(super) fn prepare() {
+    assets();
+}
 fn assets() -> &'static Assets {
     static DATA: OnceLock<Assets> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -357,7 +360,7 @@ impl World {
             }
         }
         let mut w = NetworkWriter::new();
-        w.write_u16(message_id(MESSAGE));
+        w.write_u16(const { message_id(MESSAGE) });
         w.write_u16(serial);
         w.write_array_segment(payload.as_slice()).unwrap();
         self.inventory

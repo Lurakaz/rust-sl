@@ -112,7 +112,7 @@ pub(crate) fn write_message(
     kind: MessageType,
     value: f32,
 ) {
-    w.write_u16(message_id(STAT_MESSAGE));
+    w.write_u16(const { message_id(STAT_MESSAGE) });
     w.write_u32(net_id);
     w.write_u8(stat as u8);
     w.write_u8(kind as u8);
@@ -570,7 +570,7 @@ impl World {
             && !(role == Role::Scp3114 && self.current_role(id).unwrap().disguise.is_some());
         if new <= 0. && prev > 0. && role.team() == crate::roles::Team::Scps && sound {
             let mut w = NetworkWriter::new();
-            w.write_u16(message_id(SHIELD_BREAK));
+            w.write_u16(const { message_id(SHIELD_BREAK) });
             w.write_u32(id);
             self.send_to_ready(srv, w.as_slice());
         }

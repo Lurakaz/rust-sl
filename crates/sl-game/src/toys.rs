@@ -88,6 +88,9 @@ struct Data {
     toys: HashMap<u32, Prefab>,
     meshes: HashMap<i32, Mesh>,
 }
+pub(crate) fn prepare() {
+    data();
+}
 fn data() -> &'static Data {
     static DATA: OnceLock<Data> = OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("../../../data/toys.json")).unwrap())
